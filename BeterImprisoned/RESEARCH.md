@@ -89,3 +89,13 @@ Further source inspection of `Meitou.Simulation.Items.InventoryCommands` found p
 Implication: prefer the engine's `MoveUnits` for a whole backpack from the captive's root inventory into a resolved destination inventory. Check that the backpack item is actually held by the root inventory (not nested in its own contents), then treat a return value of 1 as success and 0 as failure. Do not manually detach or reconstruct the backpack. This API gives an explicit rollback path if the destination rejects the item.
 
 Still unresolved: the public API for finding the correct building/container inventory for each imprisonment kind, and the exact distinction between sentenced prison custody and slave/kidnap custody. Those must be proven before implementing destination routing.
+
+## Fixture destination data
+
+- `World.Fixtures.Find(id)` resolves a registered fixture by id.
+- A `Fixture` exposes its `Building`, `Kind`, `Owner`, and `Contents`; `Contents` is the fixture's own `Inventory` and is null for fixtures without an inventory.
+- `FixtureRegistry.OfBuilding(buildingInstance)` returns fixtures belonging to a placed building.
+- `FixtureRegistry.Containers` / `ContainersIn(TownArea)` expose registered containers for broader searches.
+- The held-state event's fixture id can therefore lead to the containing fixture when it is still registered, but a held character may have a null/unknown fixture id after loading. A fallback search must use verified town/building relationships and must not select an arbitrary nearby container.
+
+The exact policy mapping from prison sentence / slave custody to a specific building's container remains open. The mere presence of `Fixture.Contents` does not establish that the fixture is the correct destination.
