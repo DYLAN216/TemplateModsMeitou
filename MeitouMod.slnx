@@ -1,8 +1,8 @@
 <Solution>
   <Project Path="Play/Play.csproj" />
-  <Folder Name="/ExampleMod/">
-    <Project Path="ExampleMod/ExampleMod.csproj" />
-    <Project Path="ExampleMod.Tests/ExampleMod.Tests.csproj" />
+  <Folder Name="/ConfiscateBackpackOnCaptureMeitou/">
+    <Project Path="ConfiscateBackpackOnCaptureMeitou/ConfiscateBackpackOnCaptureMeitou.csproj" />
+    <Project Path="ConfiscateBackpackOnCaptureMeitou.Tests/ConfiscateBackpackOnCaptureMeitou.Tests.csproj" />
   </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/StructureImport/StructureImport.csproj" />
