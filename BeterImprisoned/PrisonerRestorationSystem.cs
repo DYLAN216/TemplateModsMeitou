@@ -17,15 +17,15 @@ namespace ConfiscateBackpackOnCaptureMeitou;
 /// </summary>
 internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserver, ICrimeObserver
 {
-    private readonly ModContext context;
-    private readonly PopulationData population;
-    private readonly string modId;
+    private readonly ModContext _context;
+    private readonly PopulationData _population;
+    private readonly string _modId;
 
-    public PrisonerRestorationSystem(ModContext context, PopulationData population)
+    public PrisonerRestorationSystem(ModContext _context, PopulationData _population)
     {
-        this.context = context;
-        this.population = population;
-        modId = context.Id;
+        this._context = _context;
+        this._population = _population;
+        _modId = _context.Id;
     }
 
     public void HeldStateChanged(World world, in HeldStateChange change)
@@ -44,7 +44,7 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
             return;
 
         var served = FixtureRegistry.SentenceServed(captive, world.GameHours);
-        context.Log(
+        _context.Log(
             $"[Restoration] Prisoner released: {captive.Name}; cause={change.Cause}; " +
             $"sentenceServed={served}; by={change.By}.");
     }
@@ -56,11 +56,11 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
 
         if (crime.EndReason == CrimeEndReason.SentenceServed)
         {
-            context.Log($"[Restoration] Meitou confirmed sentence completion for {crime.Culprit}.");
+            _context.Log($"[Restoration] Meitou confirmed sentence completion for {crime.Culprit}.");
         }
         else if (crime.EndReason == CrimeEndReason.Bailed)
         {
-            context.Log($"[Restoration] Meitou confirmed bail for {crime.Culprit}.");
+            _context.Log($"[Restoration] Meitou confirmed bail for {crime.Culprit}.");
         }
     }
 
@@ -79,7 +79,7 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
 
             foreach (var item in contents.All())
             {
-                var ownerTag = item.TagOf(modId);
+                var ownerTag = item.TagOf(_modId);
                 if (string.IsNullOrWhiteSpace(ownerTag))
                     continue;
 
@@ -94,7 +94,7 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
         {
             if (!ulong.TryParse(ownerTag, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var value))
             {
-                context.LogError($"[Restoration] Invalid prisoner lasting id on confiscated item: '{ownerTag}'.");
+                _context.LogError($"[Restoration] Invalid prisoner lasting id on confiscated item: '{ownerTag}'.");
                 continue;
             }
 
@@ -128,7 +128,7 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
                     if (!source.Remove(item))
                         continue;
 
-                    item.SetTag(modId, string.Empty);
+                    item.SetTag(_modId, string.Empty);
                     if (TryFitLimb(world, characterId, item))
                     {
                         restored++;
@@ -137,7 +137,7 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
                     }
 
                     // If it cannot be fitted, keep it as a normal inventory item.
-                    item.SetTag(modId, ownerTag);
+                    item.SetTag(_modId, ownerTag);
                     bool limbStored = false;
                     try
                     {
@@ -145,7 +145,7 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
                     }
                     catch (Exception ex)
                     {
-                        context.LogError(
+                        _context.LogError(
                             $"[Restoration] Prosthetic fallback threw for '{item.Name}' -> {captive.Name}: {ex.GetBaseException().Message}");
                     }
 
@@ -161,11 +161,11 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
                         try
                         {
                             if (!source.Add(item, false))
-                                context.LogError($"[Restoration] Could not roll back prosthetic '{item.Name}' to its source container.");
+                                _context.LogError($"[Restoration] Could not roll back prosthetic '{item.Name}' to its source container.");
                         }
                         catch (Exception ex)
                         {
-                            context.LogError(
+                            _context.LogError(
                                 $"[Restoration] Could not roll back prosthetic '{item.Name}': {ex.GetBaseException().Message}");
                         }
                         failed++;
@@ -188,7 +188,7 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
                 }
                 catch (Exception ex)
                 {
-                    context.LogError(
+                    _context.LogError(
                         $"[Restoration] Transfer threw for '{item.Name}' -> {captive.Name}: {ex.GetBaseException().Message}");
                     moved = 0;
                 }
@@ -205,22 +205,22 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
                 if (moved < quantityBefore)
                 {
                     failed++;
-                    context.Log(
+                    _context.Log(
                         $"[Restoration] {quantityBefore - moved} unit(s) of '{item.Name}' remain stored; retrying when inventory space is available.");
                 }
             }
 
             if (equipmentChanged)
-                CharacterRefresh.Refresh(population, captive, CharacterRefreshKind.Equipment);
+                CharacterRefresh.Refresh(_population, captive, CharacterRefreshKind.Equipment);
 
             // A failed/partial item remains tagged in a container and is picked
             // up again next tick. Successfully restored items have their tag
             // cleared and therefore cannot be duplicated by another scan.
             if (restored > 0)
-                context.Log($"[Restoration] Returned {restored} confiscated item(s) to {captive.Name}.");
+                _context.Log($"[Restoration] Returned {restored} confiscated item(s) to {captive.Name}.");
 
             if (failed > 0)
-                context.Log($"[Restoration] {failed} item(s) still need room in {captive.Name}'s inventory; retrying.");
+                _context.Log($"[Restoration] {failed} item(s) still need room in {captive.Name}'s inventory; retrying.");
         }
     }
 
@@ -236,11 +236,11 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
     {
         try
         {
-            return Meitou.Simulation.Bodies.LimbSurgery.Fit(world, population, owner, item);
+            return Meitou.Simulation.Bodies.LimbSurgery.Fit(world, _population, owner, item);
         }
         catch (Exception ex)
         {
-            context.LogError($"[Restoration] Could not refit prosthetic '{item.Name}': {ex.GetBaseException().Message}");
+            _context.LogError($"[Restoration] Could not refit prosthetic '{item.Name}': {ex.GetBaseException().Message}");
             return false;
         }
     }
@@ -249,8 +249,8 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
     {
         foreach (var item in inventory.All().ToArray())
         {
-            if (string.Equals(item.TagOf(modId), ownerTag, StringComparison.Ordinal))
-                item.SetTag(modId, string.Empty);
+            if (string.Equals(item.TagOf(_modId), ownerTag, StringComparison.Ordinal))
+                item.SetTag(_modId, string.Empty);
         }
     }
 
