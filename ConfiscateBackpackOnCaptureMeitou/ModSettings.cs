@@ -4,6 +4,11 @@ namespace ConfiscateBackpackOnCaptureMeitou;
 
 public sealed class ModSettings
 {
+    [Setting("What's new seen at", VisibleWhen = nameof(Hidden))]
+    public string SeenVersion { get; set; } = "";
+
+    public bool Hidden => false;
+
     [Setting("Confiscate in prison")] public bool ConfiscateInPrison { get; set; } = true;
     [Setting("Confiscate from enslaved characters")] public bool ConfiscateForSlaves { get; set; } = true;
     [Setting("Only player characters")] public bool OnlyPlayerCharacters { get; set; } = false;
