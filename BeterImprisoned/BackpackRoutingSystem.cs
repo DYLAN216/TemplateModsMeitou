@@ -6,25 +6,37 @@ using Meitou.Simulation.Locks;
 namespace BeterImprisoned;
 
 /// <summary>
-/// Moves a captive's worn backpack as one item after a real caging. The engine's own transfer command preserves its contents and rolls back
-/// when the destination cannot accept it.
+/// Moves a captive's worn backpack as one item after a real caging or a transition into slave state. The engine's own transfer command preserves
+/// its contents and rolls back when the destination cannot accept it.
 /// </summary>
 public sealed class BackpackRoutingSystem : ITickSystem
 {
     /// <summary>
-    /// Runs after the standard AI part, where all systems that can cage a character during this tick have already recorded their event.
+    /// The last observed slave state, keyed by slot and guarded by the character id so a reused slot cannot inherit another character's state.
+    /// </summary>
+    readonly Dictionary<int, (CharacterId Id, byte State)> _slaveStates = [];
+
+    /// <summary>
+    /// Takes the state baseline before the standard AI work of this tick.
+    /// </summary>
+    public void Inputs(World world, IReadOnlyList<SimCommand> commands) => RememberSlaveStates(world);
+
+    /// <summary>
+    /// Runs after the standard AI part, where all systems that can cage or enslave a character during this tick have already run.
     /// </summary>
     public void SlowWorld(World world)
     {
         foreach (var caging in world.Fixtures.CagingsOf(world.Tick))
-            RouteBackpack(world, caging);
+            RouteCagedBackpack(world, caging);
+
+        DetectNewSlaves(world);
     }
 
-    void RouteBackpack(World world, in Imprisonment caging)
+    void RouteCagedBackpack(World world, in Imprisonment caging)
     {
         var table = world.Characters;
         if (!table.TryResolveNext(caging.Captive, out int captiveSlot)
-                || table.Cold(captiveSlot) is not { IsImprisoned: true, Inventory: { } source } captive)
+                || table.Cold(captiveSlot) is not { IsImprisoned: true, Inventory: not null } captive)
             return;
 
         // GetIn (a character entering a cage by itself) also records a caging, but has no carrier and does not start a sentence.
@@ -33,21 +45,64 @@ public sealed class BackpackRoutingSystem : ITickSystem
         if (caging.Carrier.IsNone && !newlySentenced)
             return;
 
+        RouteBackpack(world, caging.Captive, captive, caging.Cage);
+    }
+
+    void DetectNewSlaves(World world)
+    {
+        var table = world.Characters;
+        for (int slot = 0; slot < table.HighWater; slot++)
+        {
+            if (table.Cold(slot) is not { } captive)
+                continue;
+
+            var id = table.IdOf(slot);
+            if (!_slaveStates.TryGetValue(slot, out var previous) || previous.Id != id)
+            {
+                _slaveStates[slot] = (id, captive.SlaveState);
+                continue;
+            }
+
+            byte current = captive.SlaveState;
+            if (current == previous.State)
+                continue;
+
+            _slaveStates[slot] = (id, current);
+            if (current == 1 && previous.State != 1)
+                RouteBackpack(world, id, captive, captive.IsImprisoned && captive.InWhat is { } fixtureId
+                        ? world.Fixtures.Find(fixtureId) : null);
+        }
+    }
+
+    void RememberSlaveStates(World world)
+    {
+        var table = world.Characters;
+        for (int slot = 0; slot < table.HighWater; slot++)
+        {
+            if (table.Cold(slot) is not { } captive)
+                continue;
+
+            _slaveStates[slot] = (table.IdOf(slot), captive.SlaveState);
+        }
+    }
+
+    void RouteBackpack(World world, CharacterId captiveId, CharacterCold captive, Fixture? cage)
+    {
+        if (captive.Inventory is not { } source)
+            return;
+
         var backpack = source.Items.Find(item => item.Section == "backpack_attach");
         if (backpack is null)
             return;
 
-        Inventory? destination = FindBuildingContainer(world, caging.Cage);
-
-        // Slaves without a usable holding container are handed to their actual owner, not to an arbitrary ally or faction member.
-        if (destination is null && captive.SlaveState == 1)
-            destination = OwnerInventory(world, captive);
-
-        if (destination is null || ReferenceEquals(destination, source))
+        Inventory? destination = cage is null ? null : FindBuildingContainer(world, cage);
+        if (destination is not null && !ReferenceEquals(destination, source)
+                && InventoryCommands.MoveUnits(source, backpack, 0, destination) == 1)
             return;
 
-        // MoveUnits transfers the existing ItemInstance. A failed Add restores it to its original source index.
-        _ = InventoryCommands.MoveUnits(source, backpack, 0, destination);
+        // In the open field, or when no local holding container can accept it, use the recorded slave master's leader.
+        if (captive.SlaveState == 1 && OwnerInventory(world, captive) is { } owner && !ReferenceEquals(owner, source))
+            _ = InventoryCommands.MoveUnits(source, backpack, 0, owner);
     }
 
     /// <summary>
