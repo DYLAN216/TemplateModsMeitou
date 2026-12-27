@@ -1,0 +1,3 @@
+[
+  {"version":"0.2.0","lines":["Migrated the code mod into the MeitouModTemplate project layout.","Capture observation retained; inventory transfer/drop operations still require porting."]}
+]
