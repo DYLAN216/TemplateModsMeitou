@@ -10,22 +10,22 @@ namespace ConfiscateBackpackOnCaptureMeitou;
 
 public sealed class ModEntry : IMod
 {
-    public void Initialize(ModContext _context)
+    public void Initialize(ModContext context)
     {
-        _context.Log("Confiscate Backpack on Capture initialized.");
-        var _settings = new ModSettings();
-        _context.AddSettings(_settings);
-        _context.AddSystem(
+        context.Log("Confiscate Backpack on Capture initialized.");
+        var settings = new ModSettings();
+        context.AddSettings(settings);
+        context.AddSystem(
             "capture-backpack-transfer",
-            build => new CaptureTransferSystem(_context, build.Find<PopulationSystem>()!.Data, _settings),
+            build => new CaptureTransferSystem(context, build.Find<PopulationSystem>()!.Data, settings),
             SystemAnchor.End);
-        _context.AddSystem(
+        context.AddSystem(
             "post-capture-looting",
-            build => new PostCaptureLootSystem(_context, build.Find<PopulationSystem>()!.Data),
+            build => new PostCaptureLootSystem(context, build.Find<PopulationSystem>()!.Data),
             SystemAnchor.End);
-        _context.AddSystem(
+        context.AddSystem(
             "prisoner-item-restoration",
-            build => new PrisonerRestorationSystem(_context, build.Find<PopulationSystem>()!.Data),
+            build => new PrisonerRestorationSystem(context, build.Find<PopulationSystem>()!.Data),
             SystemAnchor.End);
     }
 }
@@ -41,11 +41,11 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
     private int _slowWorldPasses;
     private const float NearbyRecipientRadius = 1000f;
 
-    public CaptureTransferSystem(ModContext _context, PopulationData _population, ModSettings _settings)
+    public CaptureTransferSystem(ModContext context, PopulationData population, ModSettings settings)
     {
-        this._context = _context;
-        this._population = _population;
-        this._settings = _settings;
+        this.context = context;
+        this.population = population;
+        this.settings = settings;
     }
 
     public void HeldStateChanged(World world, in HeldStateChange change)
@@ -409,7 +409,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
     }
 
 
-    private static bool TryRefreshCharacterEquipment(PopulationData _population, object captive, out string detail)
+    private static bool TryRefreshCharacterEquipment(PopulationData population, object captive, out string detail)
     {
         const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
         foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
@@ -435,9 +435,9 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                     for (var i = 0; i < parameters.Length; i++)
                     {
                         var parameterType = parameters[i].ParameterType;
-                        if (!usedPopulation && parameterType.IsInstanceOfType(_population))
+                        if (!usedPopulation && parameterType.IsInstanceOfType(population))
                         {
-                            args[i] = _population;
+                            args[i] = population;
                             usedPopulation = true;
                         }
                         else if (!usedCaptive && parameterType.IsInstanceOfType(captive))
@@ -693,7 +693,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
         }
     }
 
-    private static IReadOnlyList<Inventory> FindDestinations(World world, PopulationData _population, CaptureRequest request, CharacterCold captive, Vector3 position, ModSettings _settings)
+    private static IReadOnlyList<Inventory> FindDestinations(World world, PopulationData population, CaptureRequest request, CharacterCold captive, Vector3 position, ModSettings settings)
     {
         var result = new List<Inventory>();
         var seen = new HashSet<Inventory>();
@@ -734,7 +734,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
         }
 
         // Slavery retains its existing recipient rules and behavior.
-        if (_settings.GiveToCaptorFirst)
+        if (settings.GiveToCaptorFirst)
             Add(InventoryOf(world, request.FallbackCharacter));
 
         if (request.Kind == CaptureKind.Slavery)
@@ -746,8 +746,8 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                 world, request.Character, request.FallbackCharacter, position, NearbyRecipientRadius))
                 Add(nearbyInventory);
 
-            var town = _population.TownAt(position);
-            if (town >= 0 && _settings.SlaverTownToContainer)
+            var town = population.TownAt(position);
+            if (town >= 0 && settings.SlaverTownToContainer)
             {
                 var localContainer = world.Fixtures.All
                     .Where(f => f.Kind == FixtureKind.Container && f.Site == town && f.Contents is not null)
@@ -757,7 +757,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
             }
 
             var owner = request.FallbackCharacter.IsNone ? captive.SlaveOwnerCharacter : request.FallbackCharacter;
-            if ((town >= 0 || _settings.SlaverWildernessToOwner) && _settings.FallbackToOwner)
+            if ((town >= 0 || settings.SlaverWildernessToOwner) && settings.FallbackToOwner)
                 Add(InventoryOf(world, owner));
         }
 
@@ -956,7 +956,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
         }
     }
 
-    private static bool TryFitLimbOnRecipient(World world, PopulationData _population, CharacterCold recipient, ItemInstance limb)
+    private static bool TryFitLimbOnRecipient(World world, PopulationData population, CharacterCold recipient, ItemInstance limb)
     {
         var table = world.Characters;
         CharacterId recipientId = CharacterId.None;
@@ -974,7 +974,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
 
         try
         {
-            return Meitou.Simulation.Bodies.LimbSurgery.Fit(world, _population, recipientId, limb);
+            return Meitou.Simulation.Bodies.LimbSurgery.Fit(world, population, recipientId, limb);
         }
         catch
         {
@@ -1045,8 +1045,8 @@ internal sealed class PostCaptureLootSystem : ITickSystem
 {
     private readonly ModContext _context;
     private readonly PopulationData _population;
-    private static readonly object _siteLock = new();
-    private static readonly List<LootSite> _sites = new();
+    private static readonly object SiteLock = new();
+    private static readonly List<LootSite> Sites = new();
     private readonly Dictionary<(CharacterId Npc, int Item), long> _issued = new();
     private long _tick;
 
@@ -1054,22 +1054,22 @@ internal sealed class PostCaptureLootSystem : ITickSystem
     private const float ThreatRadius = 2600f;
     private const int RetryTicks = 90;
 
-    public PostCaptureLootSystem(ModContext _context, PopulationData _population)
+    public PostCaptureLootSystem(ModContext context, PopulationData population)
     {
-        this._context = _context;
-        this._population = _population;
+        this.context = context;
+        this.population = population;
     }
 
     public static void RegisterLootSite(Vector3 position, CharacterId captor)
     {
-        lock (_siteLock)
+        lock (SiteLock)
         {
-            var existing = _sites.FindIndex(s => s.Captor == captor &&
+            var existing = Sites.FindIndex(s => s.Captor == captor &&
                 Vector3.DistanceSquared(s.Position, position) < 250000f);
             if (existing >= 0)
-                _sites[existing] = _sites[existing] with { Position = position, Age = 0 };
+                Sites[existing] = Sites[existing] with { Position = position, Age = 0 };
             else
-                _sites.Add(new LootSite(position, captor, 0));
+                Sites.Add(new LootSite(position, captor, 0));
         }
     }
 
@@ -1077,8 +1077,8 @@ internal sealed class PostCaptureLootSystem : ITickSystem
     {
         _tick++;
         LootSite[] sites;
-        lock (_siteLock)
-            sites = _sites.ToArray();
+        lock (SiteLock)
+            sites = Sites.ToArray();
 
         if (sites.Length == 0)
             return;
@@ -1157,10 +1157,10 @@ internal sealed class PostCaptureLootSystem : ITickSystem
             aliveSites.Add(site with { Age = site.Age + 1 });
         }
 
-        lock (_siteLock)
+        lock (SiteLock)
         {
-            _sites.Clear();
-            _sites.AddRange(aliveSites);
+            Sites.Clear();
+            Sites.AddRange(aliveSites);
         }
 
         foreach (var old in _issued.Where(p => _tick - p.Value > RetryTicks * 8).Select(p => p.Key).ToArray())
