@@ -998,3 +998,324 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
         catch
         {
             return false;
+        }
+    }
+
+    private static bool TryDropItem(World world, Inventory source, ItemInstance item, Vector3 position)
+    {
+        if (!source.Remove(item)) return false;
+        try
+        {
+            var groundItems = ReadMember(world, "GroundItems");
+            if (groundItems is null) throw new InvalidOperationException("World.GroundItems unavailable.");
+            var method = groundItems.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Public)
+                .FirstOrDefault(m => m.Name == "Drop" && m.GetParameters().Length == 4
+                    && m.GetParameters()[0].ParameterType == typeof(ItemInstance));
+            if (method is null) throw new MissingMethodException("GroundItems.Drop(ItemInstance, Vector3, Single, Nullable<FallSource>) not found.");
+            method.Invoke(groundItems, new object?[] { item, position, 0f, null });
+            return true;
+        }
+        catch
+        {
+            try { source.Add(item, false); } catch { }
+            return false;
+        }
+    }
+
+    public void Schedule(World world) { }
+    public void Think(World world, Partition partition) { }
+    public void Move(World world, Partition partition) { }
+    public void BeforeAct(World world, Partition partition) { }
+    public void Act(World world, Partition partition) { }
+    public void Apply(World world, ref Effect effect) { }
+
+    private enum CaptureKind { Prison, Slavery }
+    private sealed record CaptureRequest(CharacterId Character, CaptureKind Kind, string? FixtureId, CharacterId FallbackCharacter, Vector3? CaptorPosition = null, int Attempts = 0);
+}
+
+
+
+
+// Opportunistic post-capture looting. It delegates movement and pickup to
+// Meitou's own LootGoals.StartPickUp routine instead of teleporting items or
+// manually editing inventories. A loot site is only registered for the captor's
+// group, and is suspended whenever a nearby non-allied faction is present or
+// any group member appears to be fighting/retreating.
+internal sealed class PostCaptureLootSystem : ITickSystem
+{
+    private readonly ModContext context;
+    private readonly PopulationData population;
+    private static readonly object SiteLock = new();
+    private static readonly List<LootSite> Sites = new();
+    private readonly Dictionary<(CharacterId Npc, int Item), long> issued = new();
+    private long tick;
+
+    private const float SiteRadius = 1800f;
+    private const float ThreatRadius = 2600f;
+    private const int RetryTicks = 90;
+
+    public PostCaptureLootSystem(ModContext context, PopulationData population)
+    {
+        this.context = context;
+        this.population = population;
+    }
+
+    public static void RegisterLootSite(Vector3 position, CharacterId captor)
+    {
+        lock (SiteLock)
+        {
+            var existing = Sites.FindIndex(s => s.Captor == captor &&
+                Vector3.DistanceSquared(s.Position, position) < 250000f);
+            if (existing >= 0)
+                Sites[existing] = Sites[existing] with { Position = position, Age = 0 };
+            else
+                Sites.Add(new LootSite(position, captor, 0));
+        }
+    }
+
+    public void Think(World world, Partition partition)
+    {
+        tick++;
+        LootSite[] sites;
+        lock (SiteLock)
+            sites = Sites.ToArray();
+
+        if (sites.Length == 0)
+            return;
+
+        var groundItems = ReadMember(world, "GroundItems");
+        var allGround = ReadMember(groundItems ?? world, "All") as System.Collections.IEnumerable;
+        if (allGround is null)
+            return;
+
+        var items = new List<(int Id, Vector3 Position)>();
+        foreach (var ground in allGround)
+        {
+            if (ground is null) continue;
+            var id = ReadMember(ground, "Id");
+            var position = ReadMember(ground, "Position");
+            if (id is int itemId && position is Vector3 p)
+                items.Add((itemId, p));
+        }
+
+        var aliveSites = new List<LootSite>();
+        foreach (var site in sites)
+        {
+            if (!world.Characters.IsAlive(site.Captor))
+                continue;
+
+            var captor = world.Characters.Cold(site.Captor.Slot);
+            if (captor is null)
+                continue;
+
+            var siteItems = items.Where(i => Vector3.DistanceSquared(i.Position, site.Position) <= SiteRadius * SiteRadius).ToArray();
+            if (siteItems.Length == 0)
+                continue;
+
+            var nearby = new List<(int Slot, CharacterCold Cold, Vector3 Position)>();
+            for (var slot = 0; slot < world.Characters.HighWater; slot++)
+            {
+                if (!world.Characters.Previous[slot].Alive) continue;
+                var cold = world.Characters.Cold(slot);
+                if (cold?.Inventory is null) continue;
+                var pos = world.Characters.Previous[slot].Position;
+                if (Vector3.DistanceSquared(pos, site.Position) > ThreatRadius * ThreatRadius) continue;
+                nearby.Add((slot, cold, pos));
+            }
+
+            // Conservative threat gate: any non-allied faction in the area pauses
+            // looting. This avoids treating an unknown faction relationship as safe.
+            var hostileOrUnknownNearby = nearby.Any(n => !Equals(n.Cold.Faction, captor.Faction));
+            var groupBusy = nearby.Any(n => Equals(n.Cold.Faction, captor.Faction) && LooksCombatBusy(n.Cold));
+            if (hostileOrUnknownNearby || groupBusy)
+            {
+                aliveSites.Add(site with { Age = site.Age + 1 });
+                continue;
+            }
+
+            foreach (var npc in nearby.Where(n => Equals(n.Cold.Faction, captor.Faction)))
+            {
+                if (LooksCombatBusy(npc.Cold))
+                    continue;
+
+                foreach (var item in siteItems)
+                {
+                    var key = (world.Characters.IdOf(npc.Slot), item.Id);
+                    if (issued.TryGetValue(key, out var last) && tick - last < RetryTicks)
+                        continue;
+
+                    if (TryStartNativePickup(world, npc.Slot, item.Id, item.Position))
+                    {
+                        issued[key] = tick;
+                        // One assignment per NPC per pass. Native AI handles the walk,
+                        // pickup, inventory placement, and its own task arbitration.
+                        break;
+                    }
+                }
+            }
+
+            aliveSites.Add(site with { Age = site.Age + 1 });
+        }
+
+        lock (SiteLock)
+        {
+            Sites.Clear();
+            Sites.AddRange(aliveSites);
+        }
+
+        foreach (var old in issued.Where(p => tick - p.Value > RetryTicks * 8).Select(p => p.Key).ToArray())
+            issued.Remove(old);
+    }
+
+
+    private bool IsCurrentlyHostile(object? otherFaction, object? groupFaction)
+    {
+        if (otherFaction is null || groupFaction is null)
+            return false;
+
+        if (!TryGetFactionIndex(otherFaction, out var otherIndex) ||
+            !TryGetFactionIndex(groupFaction, out var groupIndex))
+            return false;
+
+        try
+        {
+            // Meitou 0.51 exposes this relation helper internally on SlaveShipping.
+            // It reads the active PopulationData faction relations rather than
+            // treating every different faction as an enemy.
+            var helperType = AppDomain.CurrentDomain.GetAssemblies()
+                .SelectMany(SafeTypes)
+                .FirstOrDefault(t => t.Name == "SlaveShipping");
+            var helper = helperType?.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+                .FirstOrDefault(m => m.Name == "IsHostileTo" && m.GetParameters().Length == 3);
+            if (helper is null)
+                return false;
+
+            var args = new object[] { population, otherIndex, groupIndex };
+            var otherHostileToGroup = helper.Invoke(null, args) is bool a && a;
+            args[1] = groupIndex;
+            args[2] = otherIndex;
+            var groupHostileToOther = helper.Invoke(null, args) is bool b && b;
+            return otherHostileToGroup || groupHostileToOther;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool TryGetFactionIndex(object faction, out int index)
+    {
+        if (faction is int direct)
+        {
+            index = direct;
+            return true;
+        }
+
+        foreach (var name in new[] { "Id", "Index", "Ordinal", "FactionId", "Value" })
+        {
+            var value = ReadMember(faction, name);
+            if (value is int number)
+            {
+                index = number;
+                return true;
+            }
+        }
+
+        index = -1;
+        return false;
+    }
+
+    private static bool LooksCombatBusy(object actor)
+    {
+        foreach (var name in new[] { "Action", "ActionWork", "ActionLog", "Actions", "FightTarget", "AssaultTarget", "Retreat", "Fighting", "InCombat" })
+        {
+            var value = ReadMember(actor, name);
+            if (value is null) continue;
+            var text = value.ToString() ?? string.Empty;
+            if (text.Contains("fight", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("attack", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("combat", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("retreat", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("flee", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (value is bool flag && flag && (name == "Retreat" || name == "Fighting" || name == "InCombat"))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool TryStartNativePickup(World world, int characterSlot, int groundItemId, Vector3 at)
+    {
+        try
+        {
+            var type = AppDomain.CurrentDomain.GetAssemblies()
+                .SelectMany(SafeTypes)
+                .FirstOrDefault(t => t.Name == "LootGoals");
+            if (type is null) return false;
+
+            var method = type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+                .FirstOrDefault(m => m.Name == "StartPickUp" && m.GetParameters().Length == 4);
+            if (method is null) return false;
+
+            var p = method.GetParameters();
+            if (p[0].ParameterType != typeof(World) || p[1].ParameterType != typeof(int)
+                || p[2].ParameterType != typeof(int) || p[3].ParameterType != typeof(Vector3))
+                return false;
+
+            var result = method.Invoke(null, new object[] { world, characterSlot, groundItemId, at });
+            return result is bool accepted && accepted;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static IEnumerable<Type> SafeTypes(Assembly assembly)
+    {
+        try { return assembly.GetTypes(); }
+        catch (ReflectionTypeLoadException ex) { return ex.Types.Where(t => t is not null).Cast<Type>(); }
+        catch { return Array.Empty<Type>(); }
+    }
+
+    private static object? ReadMember(object? instance, string name)
+    {
+        if (instance is null) return null;
+        try
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            var type = instance.GetType();
+            var property = type.GetProperty(name, flags);
+            if (property is not null && property.GetIndexParameters().Length == 0)
+                return property.GetValue(instance);
+            return type.GetField(name, flags)?.GetValue(instance);
+        }
+        catch { return null; }
+    }
+
+    public void Inputs(World world, IReadOnlyList<SimCommand> commands) { }
+    public void SlowWorld(World world) { }
+    public void Schedule(World world) { }
+    public void Move(World world, Partition partition) { }
+    public void BeforeAct(World world, Partition partition) { }
+    public void Act(World world, Partition partition) { }
+    public void Apply(World world, ref Effect effect) { }
+
+    private sealed record LootSite(Vector3 Position, CharacterId Captor, int Age);
+}
+
+
+
+
+internal sealed class ModSettings
+{
+    [Setting("Only player characters")] public bool OnlyPlayerCharacters { get; set; } = false;
+    [Setting("Confiscate in prison")] public bool ConfiscateInPrison { get; set; } = true;
+    [Setting("Confiscate for slaves")] public bool ConfiscateForSlaves { get; set; } = true;
+    [Setting("Wilderness slaves: give to owner")] public bool SlaverWildernessToOwner { get; set; } = true;
+    [Setting("Town slaves: use local container")] public bool SlaverTownToContainer { get; set; } = true;
+    [Setting("Fallback to owner")] public bool FallbackToOwner { get; set; } = true;
+    [Setting("Give to guard if prison container is unavailable")] public bool GiveToGuardIfNoContainer { get; set; } = true;
+    [Setting("Give backpack to captor first")] public bool GiveToCaptorFirst { get; set; } = true;
+}
+
