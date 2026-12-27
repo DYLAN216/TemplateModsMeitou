@@ -43,9 +43,9 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
 
     public CaptureTransferSystem(ModContext context, PopulationData population, ModSettings settings)
     {
-        this.context = context;
-        this.population = population;
-        this.settings = settings;
+        this._context = context;
+        this._population = population;
+        this._settings = settings;
     }
 
     public void HeldStateChanged(World world, in HeldStateChange change)
@@ -1056,8 +1056,8 @@ internal sealed class PostCaptureLootSystem : ITickSystem
 
     public PostCaptureLootSystem(ModContext context, PopulationData population)
     {
-        this.context = context;
-        this.population = population;
+        this._context = context;
+        this._population = population;
     }
 
     public static void RegisterLootSite(Vector3 position, CharacterId captor)
