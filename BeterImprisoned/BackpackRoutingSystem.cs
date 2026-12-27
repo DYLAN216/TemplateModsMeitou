@@ -1,6 +1,5 @@
 using System.Numerics;
 using Meitou.Simulation;
-using Meitou.Simulation.Factions;
 using Meitou.Simulation.Items;
 using Meitou.Simulation.Locks;
 
