@@ -184,6 +184,20 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                     continue;
                 }
 
+                // Backpacks are always retained intact. Other items are kept only when they meet
+                // the Standard grade or the 1000 Cats value threshold; lower-grade/low-value
+                // items are dropped rather than occupying the captor's inventory.
+                var keepWithCaptor = isBackpack || IsStandardGradeOrBetter(item) || IsValuableEnough(item);
+                if (!keepWithCaptor)
+                {
+                    var lowValueDropped = isLimb
+                        ? TryDropDetachedItem(world, item, position)
+                        : TryDropItem(world, sourceInventory, item, position);
+                    if (lowValueDropped) dropped++;
+                    else failed++;
+                    continue;
+                }
+
                 var moved = false;
                 foreach (var destination in destinations)
                 {
@@ -530,8 +544,10 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                 DistanceSquared = Vector3.DistanceSquared(candidate.Hot.Position, captivePosition),
                 SameCaptorFaction = captorFaction is not null && Equals(candidate.Cold.Faction, captorFaction)
             })
-            .Where(candidate => candidate.DistanceSquared <= radiusSquared)
-            .OrderByDescending(candidate => candidate.SameCaptorFaction)
+            // A nearby recipient must belong to the resolved captor's faction.
+            // If the captor/faction cannot be resolved, do not send equipment to an arbitrary ally.
+            .Where(candidate => candidate.DistanceSquared <= radiusSquared && candidate.SameCaptorFaction)
+            .OrderByDescending(candidate => candidate.DistanceSquared)
             .ThenBy(candidate => candidate.DistanceSquared)
             .Select(candidate => candidate.Inventory)
             .ToArray();
