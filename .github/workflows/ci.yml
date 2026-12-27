@@ -50,6 +50,25 @@ jobs:
             test -f "$mods/$name/$file" || { echo "missing $mods/$name/$file"; ls -R "$mods"; exit 1; }
           done
         done
+    - name: Create installable mod ZIP
+      run: |
+        set -euo pipefail
+        mod="ConfiscateBackpackOnCaptureMeitou"
+        source="$RUNNER_TEMP/mods/$mod"
+        test -f "$source/$mod.dll"
+        test -f "$source/meitou.json"
+        test -f "$source/$mod.mod"
+        mkdir -p dist
+        cd "$RUNNER_TEMP/mods"
+        zip -r "$GITHUB_WORKSPACE/dist/$mod.zip" "$mod"
+        unzip -l "$GITHUB_WORKSPACE/dist/$mod.zip"
+    - name: Upload installable mod ZIP
+      uses: actions/upload-artifact@v4
+      with:
+        name: ConfiscateBackpackOnCaptureMeitou
+        path: dist/ConfiscateBackpackOnCaptureMeitou.zip
+        if-no-files-found: error
+        retention-days: 14
   engine-references:
     name: Engine references
     runs-on: ubuntu-latest
