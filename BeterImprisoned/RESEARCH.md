@@ -68,5 +68,6 @@ The current nearest-container choice inside the cage's building is still a heuri
 - Do not modify the `engine` submodule.
 - Do not push to `beta`, `main` or `release`.
 - Keep work on `feature/beter-imprisoned-clean`; PR #1 remains untouched.
+- Supported Meitou versions start at v0.43.0 (`gameVersion: >=0.43.0`). The compatibility floor check must validate the oldest released version admitted by that range; versions before v0.43.0 are intentionally out of scope.
 - Build and RefCheck must pass before the new DLL is treated as installable.
 - In-game verification remains required for capture variants, destination selection, voluntary cage entry, release, escape, recapture and full destinations.
