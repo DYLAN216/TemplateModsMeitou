@@ -23,8 +23,8 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
 
     public PrisonerRestorationSystem(ModContext context, PopulationData population)
     {
-        this.context = context;
-        this.population = population;
+        this._context = context;
+        this._population = population;
         _modId = context.Id;
     }
 
