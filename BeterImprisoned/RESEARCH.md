@@ -137,3 +137,14 @@ The implementation's public API members were checked against the upstream `v0.23
 - `CharacterCold.SlaveMaster` and the squad registry's public `Find` are available.
 
 The newer `CharacterCold.SlaveOwnerCharacter` property is not present at this floor, so the implementation deliberately uses the owning squad's leader instead. This avoids raising the compatibility floor solely for a more direct owner-character lookup. RefCheck and CI remain the final authority.
+
+## Open-field enslavement detection
+
+A caging-only trigger would miss a slave transition that occurs without entering a cage. The implementation now also snapshots `CharacterCold.SlaveState` at the start of each tick and detects transitions into state 1 during the serial tick. This is independent of equipment changes, so voluntarily equipping shackles does not trigger it. Transitions out of state 1 do not trigger; a later recapture into state 1 can trigger again.
+
+For an open-field slave with no local fixture/container, the fallback order is:
+1. the leader of `SlaveMaster`'s squad;
+2. the actual carrier recorded by the caging event, when one exists;
+3. otherwise leave the backpack equipped.
+
+The state snapshot is keyed by slot plus `CharacterId`, so a reused character slot cannot inherit a previous occupant's slave-state history.
