@@ -3,9 +3,11 @@
 ## Current integration status
 - Project is integrated into the template's top-level mod discovery convention.
 - Uses engine submodule project references, not copied engine DLLs or Meitou.References NuGet.
-- Added manifest test.
-- Capture observations retained.
-- Inventory movement helpers are currently stubs and must be ported against the pinned engine before use.
+- Added a manifest test.
+- Capture observation and request processing are implemented.
+- Inventory transfer, rollback, prosthetic detachment/attachment, ground-drop, and post-capture looting helpers are present in `ModEntry.cs`.
+- These helpers have not yet been confirmed by a successful CI build and in-game testing. They must not be treated as runtime-verified.
+- Some operations use reflection to discover engine methods; compatibility with the pinned engine API still needs validation.
 
 ## Behavior requirements to preserve
 - Prison capture and slavery transition detection.
@@ -18,4 +20,5 @@
 - Keep CHANGELOG.md and RESEARCH.md separate.
 
 ## Compatibility
-- Manifest floor set to >=0.53.0 pending RefCheck and in-game verification.
+- Manifest floor is set to >=0.53.0.
+- RefCheck, CI, and in-game verification are still pending.
