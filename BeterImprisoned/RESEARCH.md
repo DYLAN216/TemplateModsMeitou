@@ -76,3 +76,16 @@ The transfer must be atomic from the mod's perspective. If the destination canno
 | Backpack contains items | Backpack and contents remain intact |
 | Weapons or armour are stripped by vanilla | Mod does not interfere |
 
+
+## Inventory API findings
+
+Further source inspection of `Meitou.Simulation.Items.InventoryCommands` found public transfer operations:
+
+- `InventoryCommands.MoveUnits(Inventory owner, ItemInstance item, int count, Inventory into)` moves an item to a destination inventory's main grid. Passing a count of 0 or a count at least the stack quantity attempts to move the whole item.
+- For a whole-item move, the method removes the item from the source, clears its death marker, and calls the destination's `Add`. If the destination rejects it, the method restores the original death marker and reinserts the item at its prior source index when it still has quantity. This is the engine's built-in rollback path.
+- `InventoryCommands.Transfer(...)` moves a token-identified item between a source inventory and a destination inventory/section. It validates the token, section, capacity, and equipment rules. When the source and destination holders differ, it removes the same `ItemInstance` from the source and adds that instance to the destination. It explicitly preserves a backpack and its contents when moving the backpack as an item; it refuses putting a non-empty backpack inside another backpack's contents.
+- `InventoryCommands.HasRoomFor` is a dry-run for character inventory placement, not a replacement for the actual transfer result.
+
+Implication: prefer the engine's `MoveUnits` for a whole backpack from the captive's root inventory into a resolved destination inventory. Check that the backpack item is actually held by the root inventory (not nested in its own contents), then treat a return value of 1 as success and 0 as failure. Do not manually detach or reconstruct the backpack. This API gives an explicit rollback path if the destination rejects the item.
+
+Still unresolved: the public API for finding the correct building/container inventory for each imprisonment kind, and the exact distinction between sentenced prison custody and slave/kidnap custody. Those must be proven before implementing destination routing.
