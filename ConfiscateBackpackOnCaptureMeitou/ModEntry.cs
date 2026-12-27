@@ -547,8 +547,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
             // A nearby recipient must belong to the resolved captor's faction.
             // If the captor/faction cannot be resolved, do not send equipment to an arbitrary ally.
             .Where(candidate => candidate.DistanceSquared <= radiusSquared && candidate.SameCaptorFaction)
-            .OrderByDescending(candidate => candidate.DistanceSquared)
-            .ThenBy(candidate => candidate.DistanceSquared)
+            .OrderBy(candidate => candidate.DistanceSquared)
             .Select(candidate => candidate.Inventory)
             .ToArray();
     }
@@ -810,7 +809,7 @@ internal sealed class PostCaptureLootSystem : ITickSystem
                 nearby.Add((slot, cold, pos));
             }
 
-            var hostileOrUnknownNearby = nearby.Any(n => !Equals(n.Cold.Faction, captor.Faction));
+            var hostileOrUnknownNearby = nearby.Any(n => IsCurrentlyHostile(n.Cold.Faction, captor.Faction));
             var groupBusy = nearby.Any(n => Equals(n.Cold.Faction, captor.Faction) && LooksCombatBusy(n.Cold));
             if (hostileOrUnknownNearby || groupBusy)
             {
