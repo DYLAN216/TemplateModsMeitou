@@ -1,0 +1,22 @@
+using Meitou.Modding;
+using Meitou.Simulation;
+
+namespace BeterImprisoned;
+
+/// <summary>
+/// Registers the backpack routing system after the engine's AI systems, so it can read every caging recorded during the current tick.
+/// </summary>
+public sealed class BeterImprisonedEntry : IMod
+{
+    public const string Id = "dylan.beter-imprisoned";
+
+    public void Initialize(ModContext context)
+    {
+        context.AddSystem(
+            "backpack-routing",
+            _ => new BackpackRoutingSystem(),
+            SystemAnchor.AfterPart(StandardParts.Ai));
+
+        context.Log("loaded");
+    }
+}
