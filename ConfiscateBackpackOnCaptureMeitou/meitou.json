@@ -2,8 +2,12 @@
   "id": "confiscate.backpack.on.capture.meitou",
   "version": "0.2.0",
   "apiVersion": 2,
-  "gameVersion": ">=0.53.0",
-  "assemblies": ["ConfiscateBackpackOnCaptureMeitou.dll"],
+  "gameVersion": ">=0.53.0 <0.54.0",
+  "assemblies": [
+    "ConfiscateBackpackOnCaptureMeitou.dll"
+  ],
   "entry": "ConfiscateBackpackOnCaptureMeitou.ModEntry",
-  "replacesScripts": ["Confiscate Backpack On Capture"]
+  "replacesScripts": [
+    "Confiscate Backpack On Capture"
+  ]
 }
