@@ -1,1 +1,21 @@
-<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><AssemblyName>ConfiscateBackpackOnCaptureMeitou</AssemblyName><RootNamespace>ConfiscateBackpackOnCaptureMeitou</RootNamespace></PropertyGroup><ItemGroup><ProjectReference Include="$(MeitouEngineDir)src/Meitou.Core/Meitou.Core.csproj" Private="false"/><ProjectReference Include="$(MeitouEngineDir)src/Meitou.Data/Meitou.Data.csproj" Private="false"/><ProjectReference Include="$(MeitouEngineDir)src/Meitou.Simulation/Meitou.Simulation.csproj" Private="false"/><ProjectReference Include="$(MeitouEngineDir)src/Meitou.Game/Meitou.Game.csproj" Private="false"/></ItemGroup><ItemGroup><None Include="meitou.json" CopyToOutputDirectory="PreserveNewest"/><None Include="changes.json" CopyToOutputDirectory="PreserveNewest"/><None Include="ConfiscateBackpackOnCaptureMeitou.mod" CopyToOutputDirectory="PreserveNewest"/></ItemGroup></Project>
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <AssemblyName>ConfiscateBackpackOnCaptureMeitou</AssemblyName>
+    <RootNamespace>ConfiscateBackpackOnCaptureMeitou</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(MeitouEngineDir)src/Meitou.Core/Meitou.Core.csproj" Private="false" />
+    <ProjectReference Include="$(MeitouEngineDir)src/Meitou.Data/Meitou.Data.csproj" Private="false" />
+    <ProjectReference Include="$(MeitouEngineDir)src/Meitou.Simulation/Meitou.Simulation.csproj" Private="false" />
+    <ProjectReference Include="$(MeitouEngineDir)src/Meitou.Game/Meitou.Game.csproj" Private="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="meitou.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="changes.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="ConfiscateBackpackOnCaptureMeitou.mod" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>
