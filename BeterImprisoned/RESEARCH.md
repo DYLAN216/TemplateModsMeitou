@@ -99,3 +99,30 @@ Still unresolved: the public API for finding the correct building/container inve
 - The held-state event's fixture id can therefore lead to the containing fixture when it is still registered, but a held character may have a null/unknown fixture id after loading. A fallback search must use verified town/building relationships and must not select an arbitrary nearby container.
 
 The exact policy mapping from prison sentence / slave custody to a specific building's container remains open. The mere presence of `Fixture.Contents` does not establish that the fixture is the correct destination.
+
+## Confirmed capture event source
+
+The engine exposes a stronger event source than a generic held-state observer:
+
+- `World.Fixtures.CagingsOf(world.Tick)` returns the caging events recorded in the current tick.
+- Each `Imprisonment` carries `Carrier`, `Captive`, and the exact `Cage` fixture.
+- The engine records the event in `NoteCaging` for both `Imprison` and `GetIn`. A self-entry uses no carrier and does not set a new sentence. A capture can have a carrier, or may be system-driven and create a new sentence.
+- The system is registered after `StandardParts.Ai`, so it can inspect the current tick's cage events after the standard capture and AI systems have run.
+- The implementation therefore accepts a cage event when it has a carrier or the captive's sentence starts in the current game hour. This excludes a normal voluntary `GetIn` event, which has neither signal.
+
+The exact engine call sites were checked:
+- `ArrestSystem` passes the arresting guard as carrier.
+- `TownDutySystem` passes the duty member as carrier.
+- `ArrestSystem.Bounties` can make a system-driven put-in with no carrier; it sets a sentence when a booked bounty exists.
+- `FixtureRegistry.GetIn` is the self-entry path and leaves the sentence unchanged.
+
+## Initial implementation behavior
+
+The first implementation is intentionally narrow:
+- It only processes the exact caging events for the current tick.
+- It finds the captive's worn backpack in the root inventory and moves the existing item instance, not its contents individually.
+- It searches the cage's own placed building for registered container fixtures and selects the closest one with a live inventory.
+- If no building container exists and the captive is a slave, it resolves the recorded owner character, then the owning squad leader, and attempts the transfer to that inventory.
+- If no destination exists or the engine rejects the move, the backpack remains equipped through the engine's rollback behavior.
+
+Open verification remains: whether the closest container is the intended storage in every police station / slave holding building, and whether the oldest API floor contains all public members used by the implementation. This must be checked by CI/RefCheck and in-game scenarios before calling the behavior complete.
