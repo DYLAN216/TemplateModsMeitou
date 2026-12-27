@@ -6,5 +6,5 @@
   "assemblies": [
     "BeterImprisoned.dll"
   ],
-  "entry": "BeterImprisoned.BeterImprisonedEntry"
+  "entry": "ConfiscateBackpackOnCaptureMeitou.ModEntry"
 }
