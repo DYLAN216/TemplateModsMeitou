@@ -1,3 +1,10 @@
 [
-  {"version":"0.2.0","lines":["Migrated the code mod into the MeitouModTemplate project layout.","Capture observation retained; inventory transfer/drop operations still require porting."]}
+  {
+    "version": "0.2.0",
+    "lines": [
+      "Integrated the capture and confiscation implementation into the MeitouModTemplate project layout.",
+      "Preserved inventory transfer and rollback, prosthetic handling, and post-capture looting logic.",
+      "Build and in-game verification are still pending."
+    ]
+  }
 ]
