@@ -939,15 +939,3 @@ internal sealed class PostCaptureLootSystem : ITickSystem
     public void Apply(World world, ref Effect effect) { }
     private sealed record LootSite(Vector3 Position, CharacterId Captor, int Age);
 }
-
-internal sealed class ModSettings
-{
-    [Setting("Only player characters")] public bool OnlyPlayerCharacters { get; set; } = false;
-    [Setting("Confiscate in prison")] public bool ConfiscateInPrison { get; set; } = true;
-    [Setting("Confiscate for slaves")] public bool ConfiscateForSlaves { get; set; } = true;
-    [Setting("Wilderness slaves: give to owner")] public bool SlaverWildernessToOwner { get; set; } = true;
-    [Setting("Town slaves: use local container")] public bool SlaverTownToContainer { get; set; } = true;
-    [Setting("Fallback to owner")] public bool FallbackToOwner { get; set; } = true;
-    [Setting("Give to guard if prison container is unavailable")] public bool GiveToGuardIfNoContainer { get; set; } = true;
-    [Setting("Give backpack to captor first")] public bool GiveToCaptorFirst { get; set; } = true;
-}
