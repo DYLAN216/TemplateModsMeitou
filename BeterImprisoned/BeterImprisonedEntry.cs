@@ -8,6 +8,9 @@ namespace BeterImprisoned;
 /// </summary>
 public sealed class BeterImprisonedEntry : IMod
 {
+    /// <summary>
+    /// The manifest id registered by this mod.
+    /// </summary>
     public const string Id = "dylan.beter-imprisoned";
 
     public void Initialize(ModContext context)
