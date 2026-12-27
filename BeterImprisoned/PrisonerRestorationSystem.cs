@@ -1,0 +1,264 @@
+using Meitou.Modding;
+using Meitou.Simulation;
+using Meitou.Simulation.Crime;
+using Meitou.Simulation.Bodies;
+using Meitou.Simulation.Items;
+using Meitou.Simulation.Locks;
+using Meitou.Simulation.Population;
+using System.Globalization;
+
+namespace ConfiscateBackpackOnCaptureMeitou;
+
+/// <summary>
+/// Returns prison-confiscated items to their original character after the
+/// character is no longer imprisoned and Meitou reports the sentence served.
+/// The ownership mark is stored on each ItemInstance, so it survives saves,
+/// streaming and recreation of this system.
+/// </summary>
+internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserver, ICrimeObserver
+{
+    private readonly ModContext _context;
+    private readonly PopulationData _population;
+    private readonly string _modId;
+
+    public PrisonerRestorationSystem(ModContext context, PopulationData population)
+    {
+        this._context = context;
+        this._population = population;
+        _modId = context.Id;
+    }
+
+    public void HeldStateChanged(World world, in HeldStateChange change)
+    {
+        if (change.Before != HeldState.Imprisoned || change.After != HeldState.None)
+            return;
+
+        if (change.Cause is not (HeldCause.Released or HeldCause.Bailed))
+            return;
+
+        if (!world.Characters.IsAlive(change.Character))
+            return;
+
+        var captive = world.Characters.Cold(change.Character.Slot);
+        if (captive is null)
+            return;
+
+        var served = FixtureRegistry.SentenceServed(captive, world.GameHours);
+        _context.Log(
+            $"[Restoration] Prisoner released: {captive.Name}; cause={change.Cause}; " +
+            $"sentenceServed={served}; by={change.By}.");
+    }
+
+    public void CrimeNoted(World world, in CrimeEvent crime)
+    {
+        if (crime.Kind != CrimeEventKind.Cleared)
+            return;
+
+        if (crime.EndReason == CrimeEndReason.SentenceServed)
+        {
+            _context.Log($"[Restoration] Meitou confirmed sentence completion for {crime.Culprit}.");
+        }
+        else if (crime.EndReason == CrimeEndReason.Bailed)
+        {
+            _context.Log($"[Restoration] Meitou confirmed bail for {crime.Culprit}.");
+        }
+    }
+
+    /// <summary>
+    /// The tagged items themselves are the durable queue. Scanning them also
+    /// recovers a release that happened immediately before a save or reload.
+    /// </summary>
+    public void Inputs(World world, IReadOnlyList<SimCommand> commands)
+    {
+        var taggedByOwner = new Dictionary<string, List<(Inventory Source, ItemInstance Item)>>();
+
+        foreach (var fixture in world.Fixtures.All)
+        {
+            if (fixture.Kind != FixtureKind.Container || fixture.Contents is not { } contents)
+                continue;
+
+            foreach (var item in contents.All())
+            {
+                var ownerTag = item.TagOf(_modId);
+                if (string.IsNullOrWhiteSpace(ownerTag))
+                    continue;
+
+                if (!taggedByOwner.TryGetValue(ownerTag, out var items))
+                    taggedByOwner.Add(ownerTag, items = []);
+
+                items.Add((contents, item));
+            }
+        }
+
+        foreach (var (ownerTag, items) in taggedByOwner)
+        {
+            if (!ulong.TryParse(ownerTag, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var value))
+            {
+                _context.LogError($"[Restoration] Invalid prisoner lasting id on confiscated item: '{ownerTag}'.");
+                continue;
+            }
+
+            var lastingId = new LastingId(value);
+            var characterId = world.LastingIds.Find(lastingId);
+            if (characterId.IsNone || !world.Characters.IsAlive(characterId))
+                continue;
+
+            var captive = world.Characters.Cold(characterId.Slot);
+            if (captive is null || captive.Inventory is not { } destination || captive.IsImprisoned
+                || Meitou.Simulation.Factions.SquadRegistry.IsAnimal(captive))
+                continue;
+
+            // This is Meitou's own sentence predicate. It excludes kidnapped
+            // characters and slaves and uses SentenceStart + SentenceLength
+            // against the world's game-hour clock.
+            if (!FixtureRegistry.SentenceServed(captive, world.GameHours))
+                continue;
+
+            var restored = 0;
+            var failed = 0;
+            var equipmentChanged = false;
+
+            foreach (var (source, item) in items)
+            {
+                // Prosthetics use Meitou's limb surgery path, not ordinary
+                // equipment slots. Remove them temporarily because Fit owns the
+                // transfer into the character's medical/limb state.
+                if (IsLimbItem(item))
+                {
+                    if (!source.Remove(item))
+                        continue;
+
+                    item.SetTag(_modId, string.Empty);
+                    if (TryFitLimb(world, characterId, item))
+                    {
+                        restored++;
+                        equipmentChanged = true;
+                        continue;
+                    }
+
+                    // If it cannot be fitted, keep it as a normal inventory item.
+                    item.SetTag(_modId, ownerTag);
+                    bool limbStored = false;
+                    try
+                    {
+                        limbStored = destination.Add(item, false);
+                    }
+                    catch (Exception ex)
+                    {
+                        _context.LogError(
+                            $"[Restoration] Prosthetic fallback threw for '{item.Name}' -> {captive.Name}: {ex.GetBaseException().Message}");
+                    }
+
+                    if (limbStored)
+                    {
+                        ClearOwnerTag(destination, ownerTag);
+                        restored++;
+                    }
+                    else
+                    {
+                        // Preserve the tagged prosthetic in its original chest
+                        // so the next pass can retry without losing the item.
+                        try
+                        {
+                            if (!source.Add(item, false))
+                                _context.LogError($"[Restoration] Could not roll back prosthetic '{item.Name}' to its source container.");
+                        }
+                        catch (Exception ex)
+                        {
+                            _context.LogError(
+                                $"[Restoration] Could not roll back prosthetic '{item.Name}': {ex.GetBaseException().Message}");
+                        }
+                        failed++;
+                    }
+                    continue;
+                }
+
+                // MoveInto is Meitou's native character-transfer routine. It
+                // tries the item's equipment slot first (weapons: back, then hip;
+                // armour/clothing: their matching slot), then the main grid.
+                // Crucially, the item must still belong to 'source' when called.
+                var quantityBefore = item.Quantity;
+                int moved;
+                bool equipped = false;
+                try
+                {
+                    moved = InventoryCommands.MoveInto(
+                        source, item, 0, destination, bagFirst: false,
+                        out equipped, captive);
+                }
+                catch (Exception ex)
+                {
+                    _context.LogError(
+                        $"[Restoration] Transfer threw for '{item.Name}' -> {captive.Name}: {ex.GetBaseException().Message}");
+                    moved = 0;
+                }
+
+                if (moved > 0)
+                {
+                    // MoveInto may split stacks. Clear this mod's mark from
+                    // transferred units only; any remainder stays tagged in chest.
+                    ClearOwnerTag(destination, ownerTag);
+                    restored++;
+                    equipmentChanged |= equipped;
+                }
+
+                if (moved < quantityBefore)
+                {
+                    failed++;
+                    _context.Log(
+                        $"[Restoration] {quantityBefore - moved} unit(s) of '{item.Name}' remain stored; retrying when inventory space is available.");
+                }
+            }
+
+            if (equipmentChanged)
+                CharacterRefresh.Refresh(_population, captive, CharacterRefreshKind.Equipment);
+
+            // A failed/partial item remains tagged in a container and is picked
+            // up again next tick. Successfully restored items have their tag
+            // cleared and therefore cannot be duplicated by another scan.
+            if (restored > 0)
+                _context.Log($"[Restoration] Returned {restored} confiscated item(s) to {captive.Name}.");
+
+            if (failed > 0)
+                _context.Log($"[Restoration] {failed} item(s) still need room in {captive.Name}'s inventory; retrying.");
+        }
+    }
+
+    private static bool IsLimbItem(ItemInstance item)
+    {
+        var section = item.Section ?? string.Empty;
+        return InventoryCommands.IsLimbSection(section)
+            || item.Type == Meitou.Data.Fcs.FcsRecordType.LimbReplacement
+            || string.Equals(item.Type.ToString(), "Limb", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private bool TryFitLimb(World world, CharacterId owner, ItemInstance item)
+    {
+        try
+        {
+            return Meitou.Simulation.Bodies.LimbSurgery.Fit(world, _population, owner, item);
+        }
+        catch (Exception ex)
+        {
+            _context.LogError($"[Restoration] Could not refit prosthetic '{item.Name}': {ex.GetBaseException().Message}");
+            return false;
+        }
+    }
+
+    private void ClearOwnerTag(Inventory inventory, string ownerTag)
+    {
+        foreach (var item in inventory.All().ToArray())
+        {
+            if (string.Equals(item.TagOf(_modId), ownerTag, StringComparison.Ordinal))
+                item.SetTag(_modId, string.Empty);
+        }
+    }
+
+    public void SlowWorld(World world) { }
+    public void Schedule(World world) { }
+    public void Think(World world, Partition partition) { }
+    public void Move(World world, Partition partition) { }
+    public void BeforeAct(World world, Partition partition) { }
+    public void Act(World world, Partition partition) { }
+    public void Apply(World world, ref Effect effect) { }
+}

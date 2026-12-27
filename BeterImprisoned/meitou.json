@@ -1,0 +1,10 @@
+{
+  "id": "dylan.beter-imprisoned",
+  "version": "0.1.0",
+  "apiVersion": 2,
+  "gameVersion": ">=0.43.0",
+  "assemblies": [
+    "BeterImprisoned.dll"
+  ],
+  "entry": "ConfiscateBackpackOnCaptureMeitou.ModEntry"
+}
