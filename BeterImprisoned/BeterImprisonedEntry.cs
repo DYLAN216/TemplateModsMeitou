@@ -15,11 +15,18 @@ public sealed class BeterImprisonedEntry : IMod
 
     public void Initialize(ModContext context)
     {
+        context.Log("[BeterImprisoned][Initialize] Registering backpack-routing system.");
+
         context.AddSystem(
             "backpack-routing",
-            _ => new BackpackRoutingSystem(),
+            _ =>
+            {
+                context.Log("[BeterImprisoned][SystemCreated] BackpackRoutingSystem instance created.");
+                return new BackpackRoutingSystem(context.Log);
+            },
             SystemAnchor.AfterPart(StandardParts.Ai));
 
+        context.Log("[BeterImprisoned][Initialize] System registration completed.");
         context.Log("loaded");
     }
 }
