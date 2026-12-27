@@ -2,7 +2,8 @@
   {
     "version": "0.1.0",
     "lines": [
-      "Initial native implementation for routing backpacks after capture."
+      "Initial native implementation for routing backpacks after capture.",
+      "Add Meitou held-state observer detection and defer inventory changes to the serial Inputs phase."
     ]
   }
 ]
