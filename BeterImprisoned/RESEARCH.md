@@ -1,0 +1,78 @@
+# BeterImprisoned research
+
+## Scope
+
+This branch is a clean implementation of BeterImprisoned. It does not reuse the previous confiscation mod or PR #1.
+
+The intended behavior is to preserve the captive's backpack and all backpack contents, then place the backpack in the correct destination after a real capture or imprisonment. Weapons and armour remain under vanilla behavior.
+
+## Verified Meitou API facts
+
+Source reviewed in `VlcekM/MeitouClient`:
+
+- `CharacterCold.InSomething` is the held state: `None`, `Bed`, or `Imprisoned`.
+- `CharacterCold.InWhat` is the fixture id when known. It can be null for a loaded prisoner whose cage has not been mapped.
+- `CharacterCold.IsImprisoned` is derived from `InSomething == HeldState.Imprisoned`.
+- `CharacterCold.SlaveState`: 0 free, 1 slave, 2 escaped slave, 3 ex-slave.
+- `CharacterCold.SlaveOwner` is the owning faction id; `SlaveOwnerCharacter` is the owning character when known.
+- `IHeldStateObserver.HeldStateChanged(World, in HeldStateChange)` reports transitions serially after the slow world.
+- `HeldStateChange` contains tick, character, before/after held states, fixture id, cause and actor.
+- Named release causes include `Released`, `Bought`, `Lifted`, `GotOut`, and `Bailed`. Entry into a cage is not given a dedicated capture cause; it is generally `HeldCause.Other`.
+- Observer callbacks are explicitly read-only: they may read the world and update their own hashed state, but must not mutate characters or other world state. Mutations must be queued and applied in a permitted serial phase such as `Inputs`.
+- `ModContext.AddSystem` registers an `ITickSystem` at a `SystemAnchor`.
+
+## Detection design
+
+A held-state transition to `HeldState.Imprisoned` is the primary signal that a character has entered a cage or restraint. It is not sufficient by itself to infer slavery: `SlaveState` is a separate state machine.
+
+The implementation must:
+1. Observe the transition from a non-imprisoned state to `Imprisoned`.
+2. Record the character id and fixture id from the observer without mutating the world there.
+3. In a later serial phase, resolve the character again and validate that it is still imprisoned.
+4. Classify the event using live state and fixture data, not faction-name strings.
+5. Avoid treating a voluntary equipment change as capture. Equipping prisoner shackles alone is not a held-state transition.
+6. Avoid retriggering on release, escape, or later state changes that do not represent a fresh transition into imprisonment.
+7. Handle loaded prisoners whose fixture id is unknown without guessing a destination.
+
+## Destination policy
+
+- Prison sentence: use the prison building's appropriate container.
+- Slavery in a city, camp, or mine: use the appropriate holding building or cage destination.
+- Slavery in the open, or where no valid container exists: use the owner/captor inventory.
+- If no valid destination can be resolved, leave the backpack equipped.
+- Preserve the backpack as an item with its contents intact. Do not flatten its contents into a container.
+- Do not manage weapons or armour; vanilla behavior owns those.
+
+## Transaction requirements
+
+No transfer implementation is approved yet. Before writing it, inspect the current engine's public inventory APIs and prove:
+- how an item is removed from an inventory and inserted into another;
+- whether backpack contents remain attached to the same item instance;
+- how capacity and ownership are validated;
+- how a failed insertion can be rolled back without losing or duplicating the item;
+- which serial phase permits the operation.
+
+The transfer must be atomic from the mod's perspective. If the destination cannot accept the backpack, rollback and leave it equipped.
+
+## Open research questions
+
+- Identify the public, version-compatible inventory transfer API and its exact failure semantics.
+- Identify how to resolve a prison building container versus a slave holding cage from fixture and town data.
+- Determine how Meitou distinguishes sentenced prisoners from kidnapped captives in live state.
+- Verify whether a captured NPC's backpack can be transferred to the owning character while preserving the original `ItemInstance`.
+- Establish the oldest compatible Meitou API floor using the repository's RefCheck workflow before setting the manifest floor.
+
+## Validation matrix
+
+| Scenario | Expected result |
+| --- | --- |
+| Player character captured and caged | Backpack preserved and routed to the valid destination |
+| NPC captured and caged | Same behavior as player character |
+| NPC voluntarily equips shackles | No transfer |
+| Character escapes or is released | No new transfer |
+| Character is recaptured after escape | One new transfer |
+| Prisoner has no mapped fixture | No guessed destination; backpack stays equipped |
+| Destination inventory is full or invalid | Rollback; backpack stays equipped |
+| Backpack contains items | Backpack and contents remain intact |
+| Weapons or armour are stripped by vanilla | Mod does not interfere |
+
