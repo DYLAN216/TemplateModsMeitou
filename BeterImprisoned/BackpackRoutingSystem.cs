@@ -78,22 +78,16 @@ public sealed class BackpackRoutingSystem : ITickSystem
     }
 
     /// <summary>
-    /// Resolves the character owner, falling back to the leader of the recorded owning squad.
+    /// Resolves the leader of the squad recorded as the slave's master. The leader is Meitou's public stand-in for an owner character
+    /// when the original owner handle is not available to a mod.
     /// </summary>
     static Inventory? OwnerInventory(World world, CharacterCold captive)
     {
         var table = world.Characters;
-        var owner = captive.SlaveOwnerCharacter;
+        if (captive.SlaveMaster < 0 || world.Squads.Find(captive.SlaveMaster) is not { Leader: var leader }
+                || leader.IsNone || !table.TryResolveNext(leader, out int leaderSlot))
+            return null;
 
-        if (!owner.IsNone && table.TryResolveNext(owner, out int ownerSlot)
-                && table.Cold(ownerSlot) is { Inventory: { } ownerInventory })
-            return ownerInventory;
-
-        if (captive.SlaveMaster >= 0 && world.Squads.Find(captive.SlaveMaster) is { Leader: var leader }
-                && !leader.IsNone && table.TryResolveNext(leader, out int leaderSlot)
-                && table.Cold(leaderSlot) is { Inventory: { } leaderInventory })
-            return leaderInventory;
-
-        return null;
+        return table.Cold(leaderSlot)?.Inventory;
     }
 }
