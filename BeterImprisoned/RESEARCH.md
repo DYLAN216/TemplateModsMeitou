@@ -122,7 +122,18 @@ The first implementation is intentionally narrow:
 - It only processes the exact caging events for the current tick.
 - It finds the captive's worn backpack in the root inventory and moves the existing item instance, not its contents individually.
 - It searches the cage's own placed building for registered container fixtures and selects the closest one with a live inventory.
-- If no building container exists and the captive is a slave, it resolves the recorded owner character, then the owning squad leader, and attempts the transfer to that inventory.
+- If no building container exists and the captive is a slave, it resolves the recorded owning squad leader through `SlaveMaster`, then attempts the transfer to that inventory.
 - If no destination exists or the engine rejects the move, the backpack remains equipped through the engine's rollback behavior.
 
 Open verification remains: whether the closest container is the intended storage in every police station / slave holding building, and whether the oldest API floor contains all public members used by the implementation. This must be checked by CI/RefCheck and in-game scenarios before calling the behavior complete.
+
+## API floor check
+
+The implementation's public API members were checked against the upstream `v0.23.0` source:
+- `FixtureRegistry.CagingsOf` and `Imprisonment` exist.
+- `InventoryCommands.MoveUnits` exists with the whole-item transfer overload.
+- `SystemAnchor.AfterPart` and `StandardParts.Ai` exist.
+- `FixtureRegistry.OfBuilding`, `FixtureKind.Container`, and the fixture inventory are available.
+- `CharacterCold.SlaveMaster` and the squad registry's public `Find` are available.
+
+The newer `CharacterCold.SlaveOwnerCharacter` property is not present at this floor, so the implementation deliberately uses the owning squad's leader instead. This avoids raising the compatibility floor solely for a more direct owner-character lookup. RefCheck and CI remain the final authority.
