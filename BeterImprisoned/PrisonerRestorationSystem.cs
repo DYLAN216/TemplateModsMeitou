@@ -21,11 +21,11 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
     private readonly PopulationData _population;
     private readonly string _modId;
 
-    public PrisonerRestorationSystem(ModContext _context, PopulationData _population)
+    public PrisonerRestorationSystem(ModContext context, PopulationData population)
     {
-        this._context = _context;
-        this._population = _population;
-        _modId = _context.Id;
+        this.context = context;
+        this.population = population;
+        _modId = context.Id;
     }
 
     public void HeldStateChanged(World world, in HeldStateChange change)
