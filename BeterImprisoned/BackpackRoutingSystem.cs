@@ -45,7 +45,7 @@ public sealed class BackpackRoutingSystem : ITickSystem
         if (caging.Carrier.IsNone && !newlySentenced)
             return;
 
-        RouteBackpack(world, captive, caging.Cage);
+        RouteBackpack(world, captive, caging.Cage, caging.Carrier);
     }
 
     void DetectNewSlaves(World world)
@@ -70,7 +70,7 @@ public sealed class BackpackRoutingSystem : ITickSystem
             _slaveStates[slot] = (id, current);
             if (current == 1 && previous.State != 1)
                 RouteBackpack(world, captive, captive.IsImprisoned && captive.InWhat is { } fixtureId
-                        ? world.Fixtures.Find(fixtureId) : null);
+                        ? world.Fixtures.Find(fixtureId) : null, CharacterId.None);
         }
     }
 
@@ -86,7 +86,7 @@ public sealed class BackpackRoutingSystem : ITickSystem
         }
     }
 
-    void RouteBackpack(World world, CharacterCold captive, Fixture? cage)
+    void RouteBackpack(World world, CharacterCold captive, Fixture? cage, CharacterId carrier)
     {
         if (captive.Inventory is not { } source)
             return;
@@ -100,9 +100,19 @@ public sealed class BackpackRoutingSystem : ITickSystem
                 && InventoryCommands.MoveUnits(source, backpack, 0, destination) == 1)
             return;
 
+        if (captive.SlaveState != 1)
+            return;
+
         // In the open field, or when no local holding container can accept it, use the recorded slave master's leader.
-        if (captive.SlaveState == 1 && OwnerInventory(world, captive) is { } owner && !ReferenceEquals(owner, source))
-            _ = InventoryCommands.MoveUnits(source, backpack, 0, owner);
+        if (OwnerInventory(world, captive) is { } owner && !ReferenceEquals(owner, source)
+                && InventoryCommands.MoveUnits(source, backpack, 0, owner) == 1)
+            return;
+
+        // Some system-driven handovers have no resolvable master squad. In that case, the actual carrier is the safe fallback.
+        var table = world.Characters;
+        if (!carrier.IsNone && table.TryResolveNext(carrier, out int carrierSlot)
+                && table.Cold(carrierSlot)?.Inventory is { } carrierInventory && !ReferenceEquals(carrierInventory, source))
+            _ = InventoryCommands.MoveUnits(source, backpack, 0, carrierInventory);
     }
 
     /// <summary>
