@@ -19,7 +19,7 @@ public sealed class BackpackRoutingSystem : ITickSystem
     /// <summary>
     /// Takes the state baseline before the standard AI work of this tick.
     /// </summary>
-    public void Inputs(World world, IReadOnlyList<SimCommand> commands) => RememberSlaveStates(world);
+    public void Inputs(World world, IReadOnlyList<SimCommand> _) => RememberSlaveStates(world);
 
     /// <summary>
     /// Runs after the standard AI part, where all systems that can cage or enslave a character during this tick have already run.
@@ -45,7 +45,7 @@ public sealed class BackpackRoutingSystem : ITickSystem
         if (caging.Carrier.IsNone && !newlySentenced)
             return;
 
-        RouteBackpack(world, caging.Captive, captive, caging.Cage);
+        RouteBackpack(world, captive, caging.Cage);
     }
 
     void DetectNewSlaves(World world)
@@ -69,7 +69,7 @@ public sealed class BackpackRoutingSystem : ITickSystem
 
             _slaveStates[slot] = (id, current);
             if (current == 1 && previous.State != 1)
-                RouteBackpack(world, id, captive, captive.IsImprisoned && captive.InWhat is { } fixtureId
+                RouteBackpack(world, captive, captive.IsImprisoned && captive.InWhat is { } fixtureId
                         ? world.Fixtures.Find(fixtureId) : null);
         }
     }
@@ -86,7 +86,7 @@ public sealed class BackpackRoutingSystem : ITickSystem
         }
     }
 
-    void RouteBackpack(World world, CharacterId captiveId, CharacterCold captive, Fixture? cage)
+    void RouteBackpack(World world, CharacterCold captive, Fixture? cage)
     {
         if (captive.Inventory is not { } source)
             return;
