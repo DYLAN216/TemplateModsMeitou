@@ -41,6 +41,13 @@ jobs:
         for name in $(python3 -c 'import json; print(\" \".join(f[\"folder\"] for f in json.load(open(\"meitou.lock.json\"\
         ))[\"frameworks\"]))'); do\n  for file in \"$name.dll\" meitou.json; do\n    test -f \"$mods/$name/$file\" || { echo\
         \ \"missing $mods/$name/$file\"; ls -R \"$mods\"; exit 1; }\n  done\ndone\n"
+    - name: Upload BeterImprisoned install package
+      uses: actions/upload-artifact@v4
+      with:
+        name: BeterImprisoned-${{ github.sha }}
+        path: ${{ runner.temp }}/mods/BeterImprisoned/
+        if-no-files-found: error
+        retention-days: 14
   engine-references:
     name: Engine references
     runs-on: ubuntu-latest
