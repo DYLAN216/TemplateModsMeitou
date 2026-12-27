@@ -10,50 +10,50 @@ namespace ConfiscateBackpackOnCaptureMeitou;
 
 public sealed class ModEntry : IMod
 {
-    public void Initialize(ModContext context)
+    public void Initialize(ModContext _context)
     {
-        context.Log("Confiscate Backpack on Capture initialized.");
-        var settings = new ModSettings();
-        context.AddSettings(settings);
-        context.AddSystem(
+        _context.Log("Confiscate Backpack on Capture initialized.");
+        var _settings = new ModSettings();
+        _context.AddSettings(_settings);
+        _context.AddSystem(
             "capture-backpack-transfer",
-            build => new CaptureTransferSystem(context, build.Find<PopulationSystem>()!.Data, settings),
+            build => new CaptureTransferSystem(_context, build.Find<PopulationSystem>()!.Data, _settings),
             SystemAnchor.End);
-        context.AddSystem(
+        _context.AddSystem(
             "post-capture-looting",
-            build => new PostCaptureLootSystem(context, build.Find<PopulationSystem>()!.Data),
+            build => new PostCaptureLootSystem(_context, build.Find<PopulationSystem>()!.Data),
             SystemAnchor.End);
     }
 }
 
 internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
 {
-    private readonly ModContext context;
-    private readonly PopulationData population;
-    private readonly ModSettings settings;
-    private readonly List<CaptureRequest> pending = [];
-    private readonly Dictionary<CharacterId, byte> lastSlaveState = [];
-    private readonly Dictionary<CharacterId, CharacterId> lastSlaveOwner = [];
-    private int slowWorldPasses;
+    private readonly ModContext _context;
+    private readonly PopulationData _population;
+    private readonly ModSettings _settings;
+    private readonly List<CaptureRequest> _pending = [];
+    private readonly Dictionary<CharacterId, byte> _lastSlaveState = [];
+    private readonly Dictionary<CharacterId, CharacterId> _lastSlaveOwner = [];
+    private int _slowWorldPasses;
     private const float NearbyRecipientRadius = 1000f;
 
-    public CaptureTransferSystem(ModContext context, PopulationData population, ModSettings settings)
+    public CaptureTransferSystem(ModContext _context, PopulationData _population, ModSettings _settings)
     {
-        this.context = context;
-        this.population = population;
-        this.settings = settings;
+        this._context = _context;
+        this._population = _population;
+        this._settings = _settings;
     }
 
     public void HeldStateChanged(World world, in HeldStateChange change)
     {
         if (change.Before != change.After)
-            context.Log($"[CaptureDebug] Held-state event: character={change.Character}, before={change.Before}, after={change.After}, by={change.By}, fixture={change.Fixture}");
+            _context.Log($"[CaptureDebug] Held-state event: character={change.Character}, before={change.Before}, after={change.After}, by={change.By}, fixture={change.Fixture}");
 
         if (change.Before == HeldState.Imprisoned || change.After != HeldState.Imprisoned)
             return;
 
-        context.Log($"[CaptureDebug] Prison capture queued: character={change.Character}, captor={change.By}, fixture={change.Fixture}");
-        pending.Add(new CaptureRequest(change.Character, CaptureKind.Prison, change.Fixture, change.By));
+        _context.Log($"[CaptureDebug] Prison capture queued: character={change.Character}, captor={change.By}, fixture={change.Fixture}");
+        _pending.Add(new CaptureRequest(change.Character, CaptureKind.Prison, change.Fixture, change.By));
     }
 
     public void SlowWorld(World world)
@@ -72,68 +72,68 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
             var currentState = cold.SlaveState;
             var currentOwner = cold.SlaveOwnerCharacter;
 
-            if (!lastSlaveState.TryGetValue(id, out var previousState))
+            if (!_lastSlaveState.TryGetValue(id, out var previousState))
             {
-                lastSlaveState[id] = currentState;
-                lastSlaveOwner[id] = currentOwner;
+                _lastSlaveState[id] = currentState;
+                _lastSlaveOwner[id] = currentOwner;
 
-                if (cold.Faction == population.PlayerFaction &&
+                if (cold.Faction == _population.PlayerFaction &&
                     (currentState == 1 || !currentOwner.IsNone))
                 {
                     var inferredCaptor = currentOwner.IsNone ? FindCapturingCharacter(world, id) : currentOwner;
-                    context.Log($"[CaptureDebug] Player character already captured when first observed: character={id}, name={cold.Name}, slaveState={currentState}, owner={currentOwner}, inferredCaptor={inferredCaptor}");
-                    pending.Add(new CaptureRequest(id, CaptureKind.Slavery, null, inferredCaptor));
+                    _context.Log($"[CaptureDebug] Player character already captured when first observed: character={id}, name={cold.Name}, slaveState={currentState}, owner={currentOwner}, inferredCaptor={inferredCaptor}");
+                    _pending.Add(new CaptureRequest(id, CaptureKind.Slavery, null, inferredCaptor));
                 }
                 continue;
             }
 
-            lastSlaveOwner.TryGetValue(id, out var previousOwner);
+            _lastSlaveOwner.TryGetValue(id, out var previousOwner);
             var becameSlave = previousState != 1 && currentState == 1;
             var receivedNewOwner = !currentOwner.IsNone && currentOwner != previousOwner;
 
             if (becameSlave || receivedNewOwner)
             {
                 var inferredCaptor = currentOwner.IsNone ? FindCapturingCharacter(world, id) : currentOwner;
-                context.Log($"[CaptureDebug] Slavery transition: character={id}, name={cold.Name}, slaveState={previousState}->{currentState}, owner={previousOwner}->{currentOwner}, inferredCaptor={inferredCaptor}");
-                pending.Add(new CaptureRequest(id, CaptureKind.Slavery, null, inferredCaptor));
+                _context.Log($"[CaptureDebug] Slavery transition: character={id}, name={cold.Name}, slaveState={previousState}->{currentState}, owner={previousOwner}->{currentOwner}, inferredCaptor={inferredCaptor}");
+                _pending.Add(new CaptureRequest(id, CaptureKind.Slavery, null, inferredCaptor));
             }
 
-            lastSlaveState[id] = currentState;
-            lastSlaveOwner[id] = currentOwner;
+            _lastSlaveState[id] = currentState;
+            _lastSlaveOwner[id] = currentOwner;
         }
 
-        foreach (var stale in lastSlaveState.Keys.Where(id => !characters.IsAlive(id)).ToArray())
+        foreach (var stale in _lastSlaveState.Keys.Where(id => !characters.IsAlive(id)).ToArray())
         {
-            lastSlaveState.Remove(stale);
-            lastSlaveOwner.Remove(stale);
+            _lastSlaveState.Remove(stale);
+            _lastSlaveOwner.Remove(stale);
         }
 
-        slowWorldPasses++;
-        if (slowWorldPasses % 30 == 0)
+        _slowWorldPasses++;
+        if (_slowWorldPasses % 30 == 0)
         {
             for (var slot = 0; slot < characters.HighWater; slot++)
             {
                 if (!characters.Previous[slot].Alive) continue;
                 var cold = characters.Cold(slot);
-                if (cold is not null && cold.Faction == population.PlayerFaction)
-                    context.Log($"[CaptureDebug] Player poll: name={cold.Name}, slaveState={cold.SlaveState}, owner={cold.SlaveOwnerCharacter}, hasInventory={cold.Inventory is not null}, hasBackpack={cold.Inventory?.Backpack is not null}");
+                if (cold is not null && cold.Faction == _population.PlayerFaction)
+                    _context.Log($"[CaptureDebug] Player poll: name={cold.Name}, slaveState={cold.SlaveState}, owner={cold.SlaveOwnerCharacter}, hasInventory={cold.Inventory is not null}, hasBackpack={cold.Inventory?.Backpack is not null}");
             }
         }
     }
 
     public void Inputs(World world, IReadOnlyList<SimCommand> commands)
     {
-        if (pending.Count == 0)
+        if (_pending.Count == 0)
             return;
 
-        var requests = pending
+        var requests = _pending
             .GroupBy(request => request.Character)
             .Select(group => group
                 .OrderByDescending(request => request.Kind == CaptureKind.Prison)
                 .ThenByDescending(request => !request.FallbackCharacter.IsNone)
                 .First())
             .ToArray();
-        pending.Clear();
+        _pending.Clear();
 
         foreach (var request in requests)
         {
@@ -143,10 +143,10 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
             var captive = world.Characters.Cold(request.Character.Slot);
             if (captive is null) continue;
 
-            context.Log($"[CaptureDebug] Processing request: character={request.Character}, name={captive.Name}, kind={request.Kind}, captorOrOwner={request.FallbackCharacter}");
-            if (request.Kind == CaptureKind.Prison && !settings.ConfiscateInPrison) continue;
-            if (request.Kind == CaptureKind.Slavery && !settings.ConfiscateForSlaves) continue;
-            if (settings.OnlyPlayerCharacters && captive.Faction != population.PlayerFaction) continue;
+            _context.Log($"[CaptureDebug] Processing request: character={request.Character}, name={captive.Name}, kind={request.Kind}, captorOrOwner={request.FallbackCharacter}");
+            if (request.Kind == CaptureKind.Prison && !_settings.ConfiscateInPrison) continue;
+            if (request.Kind == CaptureKind.Slavery && !_settings.ConfiscateForSlaves) continue;
+            if (_settings.OnlyPlayerCharacters && captive.Faction != _population.PlayerFaction) continue;
             var sourceInventory = captive.Inventory;
             if (sourceInventory is null)
             {
@@ -155,7 +155,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
             }
 
             var position = world.Characters.Previous[request.Character.Slot].Position;
-            var destinations = FindDestinations(world, population, request, captive, position, settings);
+            var destinations = FindDestinations(world, _population, request, captive, position, _settings);
             var wornItems = sourceInventory.All()
                 .Where(IsConfiscatableInventoryItem)
                 .Distinct()
@@ -163,7 +163,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
 
             if (wornItems.Length == 0)
             {
-                context.Log($"[CaptureDebug] Capture detected, but {captive.Name} has no confiscatable inventory items.");
+                _context.Log($"[CaptureDebug] Capture detected, but {captive.Name} has no confiscatable inventory items.");
                 continue;
             }
 
@@ -179,7 +179,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                 var isLimb = IsLimbItem(item);
                 if (isLimb && !TryDetachLimb(world, request.Character, item, request.FallbackCharacter, out item))
                 {
-                    context.LogError($"[CaptureDebug] Could not detach prosthetic '{originalItem.Name}' from {captive.Name}; it was left untouched.");
+                    _context.LogError($"[CaptureDebug] Could not detach prosthetic '{originalItem.Name}' from {captive.Name}; it was left untouched.");
                     failed++;
                     continue;
                 }
@@ -205,7 +205,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                     var accepted = false;
 
                     if (isLimb && recipient is not null)
-                        accepted = TryFitLimbOnRecipient(world, population, recipient, item);
+                        accepted = TryFitLimbOnRecipient(world, _population, recipient, item);
 
                     if (!accepted)
                         accepted = isLimb
@@ -220,7 +220,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                     moved = true;
                     movedToCaptor++;
                     if (recipient is not null)
-                        TryRefreshCharacterEquipment(population, recipient, out _);
+                        TryRefreshCharacterEquipment(_population, recipient, out _);
                     break;
                 }
 
@@ -231,7 +231,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                 {
                     backpackTransferFailed = true;
                     failed++;
-                    context.LogError($"[CaptureDebug] No recipient could accept backpack '{item.Name}' from {captive.Name}; it was kept on the captive for retry.");
+                    _context.LogError($"[CaptureDebug] No recipient could accept backpack '{item.Name}' from {captive.Name}; it was kept on the captive for retry.");
                     continue;
                 }
 
@@ -244,31 +244,31 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                     failed++;
             }
 
-            if (TryRefreshCharacterEquipment(population, captive, out var refreshDetail))
-                context.Log($"[CaptureDebug] Captive equipment refreshed: character={request.Character}, {refreshDetail}");
+            if (TryRefreshCharacterEquipment(_population, captive, out var refreshDetail))
+                _context.Log($"[CaptureDebug] Captive equipment refreshed: character={request.Character}, {refreshDetail}");
             else
-                context.LogError($"[CaptureDebug] Equipment moved, but captive refresh failed: {refreshDetail}");
+                _context.LogError($"[CaptureDebug] Equipment moved, but captive refresh failed: {refreshDetail}");
 
             if (dropped > 0 && !request.FallbackCharacter.IsNone)
                 PostCaptureLootSystem.RegisterLootSite(position, request.FallbackCharacter);
 
             if (movedToCaptor + dropped > 0)
             {
-                context.Log($"[CaptureDebug] Confiscation complete for {captive.Name}: transferred={movedToCaptor}, dropped={dropped}, failed={failed}.");
+                _context.Log($"[CaptureDebug] Confiscation complete for {captive.Name}: transferred={movedToCaptor}, dropped={dropped}, failed={failed}.");
                 ShowConfiscationMessage(world, request.Character);
             }
 
             if (backpackTransferFailed)
             {
-                pending.Add(request with { Attempts = request.Attempts + 1 });
-                context.Log($"[CaptureDebug] Backpack transfer for {captive.Name} remains pending; it will be retried.");
+                _pending.Add(request with { Attempts = request.Attempts + 1 });
+                _context.Log($"[CaptureDebug] Backpack transfer for {captive.Name} remains _pending; it will be retried.");
             }
             else if (movedToCaptor + dropped == 0)
                 RetryOrFinish(request, $"No equipment could be moved from {captive.Name}.");
         }
     }
 
-    private static bool TryRefreshCharacterEquipment(PopulationData population, object captive, out string detail)
+    private static bool TryRefreshCharacterEquipment(PopulationData _population, object captive, out string detail)
     {
         const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
         foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
@@ -294,9 +294,9 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                     for (var i = 0; i < parameters.Length; i++)
                     {
                         var parameterType = parameters[i].ParameterType;
-                        if (!usedPopulation && parameterType.IsInstanceOfType(population))
+                        if (!usedPopulation && parameterType.IsInstanceOfType(_population))
                         {
-                            args[i] = population;
+                            args[i] = _population;
                             usedPopulation = true;
                         }
                         else if (!usedCaptive && parameterType.IsInstanceOfType(captive))
@@ -338,12 +338,12 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
         if (request.Attempts < maxRetries)
         {
             var retry = request with { Attempts = request.Attempts + 1 };
-            pending.Add(retry);
-            context.Log($"[CaptureDebug] {reason} Retrying ({retry.Attempts}/{maxRetries}).");
+            _pending.Add(retry);
+            _context.Log($"[CaptureDebug] {reason} Retrying ({retry.Attempts}/{maxRetries}).");
         }
         else
         {
-            context.LogError($"[CaptureDebug] {reason} Giving up after {maxRetries} retries. No item was intentionally destroyed.");
+            _context.LogError($"[CaptureDebug] {reason} Giving up after {maxRetries} retries. No item was intentionally destroyed.");
         }
     }
 
@@ -365,15 +365,15 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
             if (HasTarget(actor, captiveId) || HasTarget(hot, captiveId))
             {
                 matches.Add(actorId);
-                context.Log($"[CaptureDebug] Captor inferred from active capture action: actor={actorId}, captive={captiveId}, action={captureText}");
+                _context.Log($"[CaptureDebug] Captor inferred from active capture action: actor={actorId}, captive={captiveId}, action={captureText}");
             }
         }
 
         if (matches.Count == 1) return matches[0];
         if (matches.Count > 1)
-            context.Log($"[CaptureDebug] Ambiguous captor inference for captive={captiveId}; matches={string.Join(",", matches)}. No destination selected.");
+            _context.Log($"[CaptureDebug] Ambiguous captor inference for captive={captiveId}; matches={string.Join(",", matches)}. No destination selected.");
         else
-            context.Log($"[CaptureDebug] No active capture actor with a matching target was exposed for captive={captiveId}.");
+            _context.Log($"[CaptureDebug] No active capture actor with a matching target was exposed for captive={captiveId}.");
         return CharacterId.None;
     }
 
@@ -382,10 +382,10 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
         const string message = "EQUIPMENT CONFISCATED!";
         if (TryPublishSpeechBubble(world, character, message))
         {
-            context.Log($"[CaptureDebug] Overhead message displayed for character={character}: {message}");
+            _context.Log($"[CaptureDebug] Overhead message displayed for character={character}: {message}");
             return;
         }
-        context.LogError($"[CaptureDebug] Backpack was transferred, but Meitou's speech-bubble API could not be resolved for character={character}. Message not displayed.");
+        _context.LogError($"[CaptureDebug] Backpack was transferred, but Meitou's speech-bubble API could not be resolved for character={character}. Message not displayed.");
     }
 
     private static bool TryPublishSpeechBubble(World world, CharacterId character, string message)
@@ -479,7 +479,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
         catch { return null; }
     }
 
-    private static IReadOnlyList<Inventory> FindDestinations(World world, PopulationData population, CaptureRequest request, CharacterCold captive, Vector3 position, ModSettings settings)
+    private static IReadOnlyList<Inventory> FindDestinations(World world, PopulationData _population, CaptureRequest request, CharacterCold captive, Vector3 position, ModSettings _settings)
     {
         var result = new List<Inventory>();
         var seen = new HashSet<Inventory>();
@@ -489,14 +489,14 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                 result.Add(inventory);
         }
 
-        if (settings.GiveToCaptorFirst)
+        if (_settings.GiveToCaptorFirst)
             Add(InventoryOf(world, request.FallbackCharacter));
 
         if (request.Kind == CaptureKind.Prison && request.FixtureId is { Length: > 0 } fixtureId)
         {
             var cage = world.Fixtures.Find(fixtureId);
             Add(cage?.Contents);
-            if (settings.GiveToGuardIfNoContainer)
+            if (_settings.GiveToGuardIfNoContainer)
                 Add(InventoryOf(world, request.FallbackCharacter));
         }
         else if (request.Kind == CaptureKind.Slavery)
@@ -504,8 +504,8 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
             foreach (var nearbyInventory in FindNearbyRecipientInventories(world, request.Character, request.FallbackCharacter, position, NearbyRecipientRadius))
                 Add(nearbyInventory);
 
-            var town = population.TownAt(position);
-            if (town >= 0 && settings.SlaverTownToContainer)
+            var town = _population.TownAt(position);
+            if (town >= 0 && _settings.SlaverTownToContainer)
             {
                 var localContainer = world.Fixtures.All
                     .Where(f => f.Kind == FixtureKind.Container && f.Site == town && f.Contents is not null)
@@ -515,10 +515,10 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
             }
 
             var owner = request.FallbackCharacter.IsNone ? captive.SlaveOwnerCharacter : request.FallbackCharacter;
-            if ((town >= 0 || settings.SlaverWildernessToOwner) && settings.FallbackToOwner)
+            if ((town >= 0 || _settings.SlaverWildernessToOwner) && _settings.FallbackToOwner)
                 Add(InventoryOf(world, owner));
         }
-        else if (request.Kind == CaptureKind.Prison && settings.GiveToGuardIfNoContainer)
+        else if (request.Kind == CaptureKind.Prison && _settings.GiveToGuardIfNoContainer)
         {
             Add(InventoryOf(world, request.FallbackCharacter));
         }
@@ -679,7 +679,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
         catch { return false; }
     }
 
-    private static bool TryFitLimbOnRecipient(World world, PopulationData population, CharacterCold recipient, ItemInstance limb)
+    private static bool TryFitLimbOnRecipient(World world, PopulationData _population, CharacterCold recipient, ItemInstance limb)
     {
         var table = world.Characters;
         CharacterId recipientId = CharacterId.None;
@@ -690,7 +690,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
             if (ReferenceEquals(cold, recipient)) { recipientId = table.IdOf(slot); break; }
         }
         if (recipientId.IsNone) return false;
-        try { return Meitou.Simulation.Bodies.LimbSurgery.Fit(world, population, recipientId, limb); }
+        try { return Meitou.Simulation.Bodies.LimbSurgery.Fit(world, _population, recipientId, limb); }
         catch { return false; }
     }
 
@@ -742,20 +742,20 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
 
 internal sealed class PostCaptureLootSystem : ITickSystem
 {
-    private readonly ModContext context;
-    private readonly PopulationData population;
+    private readonly ModContext _context;
+    private readonly PopulationData _population;
     private static readonly object SiteLock = new();
     private static readonly List<LootSite> Sites = new();
-    private readonly Dictionary<(CharacterId Npc, int Item), long> issued = new();
-    private long tick;
+    private readonly Dictionary<(CharacterId Npc, int Item), long> _issued = new();
+    private long _tick;
     private const float SiteRadius = 1800f;
     private const float ThreatRadius = 2600f;
     private const int RetryTicks = 90;
 
-    public PostCaptureLootSystem(ModContext context, PopulationData population)
+    public PostCaptureLootSystem(ModContext _context, PopulationData _population)
     {
-        this.context = context;
-        this.population = population;
+        this._context = _context;
+        this._population = _population;
     }
 
     public static void RegisterLootSite(Vector3 position, CharacterId captor)
@@ -770,7 +770,7 @@ internal sealed class PostCaptureLootSystem : ITickSystem
 
     public void Think(World world, Partition partition)
     {
-        tick++;
+        _tick++;
         LootSite[] sites;
         lock (SiteLock) sites = Sites.ToArray();
         if (sites.Length == 0) return;
@@ -823,10 +823,10 @@ internal sealed class PostCaptureLootSystem : ITickSystem
                 foreach (var item in siteItems)
                 {
                     var key = (world.Characters.IdOf(npc.Slot), item.Id);
-                    if (issued.TryGetValue(key, out var last) && tick - last < RetryTicks) continue;
+                    if (_issued.TryGetValue(key, out var last) && _tick - last < RetryTicks) continue;
                     if (TryStartNativePickup(world, npc.Slot, item.Id, item.Position))
                     {
-                        issued[key] = tick;
+                        _issued[key] = _tick;
                         break;
                     }
                 }
@@ -835,8 +835,8 @@ internal sealed class PostCaptureLootSystem : ITickSystem
         }
 
         lock (SiteLock) { Sites.Clear(); Sites.AddRange(aliveSites); }
-        foreach (var old in issued.Where(p => tick - p.Value > RetryTicks * 8).Select(p => p.Key).ToArray())
-            issued.Remove(old);
+        foreach (var old in _issued.Where(p => _tick - p.Value > RetryTicks * 8).Select(p => p.Key).ToArray())
+            _issued.Remove(old);
     }
 
     private bool IsCurrentlyHostile(object? otherFaction, object? groupFaction)
@@ -849,7 +849,7 @@ internal sealed class PostCaptureLootSystem : ITickSystem
             var helper = helperType?.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
                 .FirstOrDefault(m => m.Name == "IsHostileTo" && m.GetParameters().Length == 3);
             if (helper is null) return false;
-            var args = new object[] { population, otherIndex, groupIndex };
+            var args = new object[] { _population, otherIndex, groupIndex };
             var otherHostileToGroup = helper.Invoke(null, args) is bool a && a;
             args[1] = groupIndex;
             args[2] = otherIndex;
