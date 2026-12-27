@@ -32,15 +32,24 @@ jobs:
       with:
         dotnet-version: 11.0.x
     - name: Build Play into a stand-in mods folder and check what it deployed
-      run: "shopt -s nullglob # a repo with no mod yet (a library) deploys nothing\nmods=\"$RUNNER_TEMP/mods\"\nmkdir -p \"\
-        $mods\"\ndotnet build Play/Play.csproj -p:KenshiModsDir=\"$mods/\"\nfor mod in */meitou.json; do\n  name=$(dirname\
-        \ \"$mod\")\n  files=\"$name.dll $name.pdb meitou.json\"\n  # A generated .mod needs the installed game, which CI\
-        \ lacks; a mod without a generator gets an empty one.\n  test -f \"$name.Data/$name.Data.csproj\" || files=\"$files\
-        \ $name.mod\"\n  for file in $files; do\n    test -f \"$mods/$name/$file\" || { echo \"missing $mods/$name/$file\"\
-        ; ls -R \"$mods\"; exit 1; }\n  done\ndone\n# Each locked framework's release folder is deployed beside the mods.\n\
-        for name in $(python3 -c 'import json; print(\" \".join(f[\"folder\"] for f in json.load(open(\"meitou.lock.json\"\
-        ))[\"frameworks\"]))'); do\n  for file in \"$name.dll\" meitou.json; do\n    test -f \"$mods/$name/$file\" || { echo\
-        \ \"missing $mods/$name/$file\"; ls -R \"$mods\"; exit 1; }\n  done\ndone\n"
+      run: |
+        shopt -s nullglob
+        mods="$RUNNER_TEMP/mods"
+        mkdir -p "$mods"
+        dotnet build Play/Play.csproj -p:KenshiModsDir="$mods/"
+        for mod in */meitou.json; do
+          name=$(dirname "$mod")
+          files="$name.dll $name.pdb meitou.json"
+          test -f "$name.Data/$name.Data.csproj" || files="$files $name.mod"
+          for file in $files; do
+            test -f "$mods/$name/$file" || { echo "missing $mods/$name/$file"; ls -R "$mods"; exit 1; }
+          done
+        done
+        for name in $(python3 -c 'import json; print(" ".join(f["folder"] for f in json.load(open("meitou.lock.json"))["frameworks"]))'); do
+          for file in "$name.dll" meitou.json; do
+            test -f "$mods/$name/$file" || { echo "missing $mods/$name/$file"; ls -R "$mods"; exit 1; }
+          done
+        done
   engine-references:
     name: Engine references
     runs-on: ubuntu-latest
@@ -68,15 +77,20 @@ jobs:
       env:
         RESULTS: ${{ toJSON(needs) }}
         TARGET: ${{ github.base_ref || github.ref_name }}
-      run: "python - <<'PYCODE'\nimport json, os\nresults = json.loads(os.environ['RESULTS'])\nrequired = list(results)\n\
-        if not required or any(results[key]['result'] != 'success' for key in required):\n    raise SystemExit('A prerequisite\
-        \ failed, was cancelled, or was skipped')\nPYCODE\n"
+      run: |
+        python - <<'PYCODE'
+        import json, os
+        results = json.loads(os.environ['RESULTS'])
+        required = list(results)
+        if not required or any(results[key]['result'] != 'success' for key in required):
+            raise SystemExit('A prerequisite failed, was cancelled, or was skipped')
+        PYCODE
   upstream-compatibility:
     uses: TheIvoryDisaster/GutenStructure/.github/workflows/upstream-compatibility.yml@94ed9f86416632a307269bf29bc877c9a6190feb
   package-validation:
     uses: TheIvoryDisaster/GutenStructure/.github/workflows/package-validation.yml@5dc76952e11014b8c75699f474734c4e444eb5ea
     with:
-      mod-folder: ExampleMod
+      mod-folder: ConfiscateBackpackOnCaptureMeitou
       empty-data-mod: true
   release-readiness:
     name: Release readiness
@@ -92,7 +106,12 @@ jobs:
       env:
         RESULTS: ${{ toJSON(needs) }}
         TARGET: ${{ github.base_ref || github.ref_name }}
-      run: "python - <<'PYCODE'\nimport json, os\nresults = json.loads(os.environ['RESULTS'])\ntarget = os.environ['TARGET']\n\
-        required = list(results) if target == 'release' else ['development-readiness']\nif not required or any(results[key]['result']\
-        \ != 'success' for key in required):\n    raise SystemExit('A prerequisite failed, was cancelled, or was skipped')\n\
-        PYCODE\n"
+      run: |
+        python - <<'PYCODE'
+        import json, os
+        results = json.loads(os.environ['RESULTS'])
+        target = os.environ['TARGET']
+        required = list(results) if target == 'release' else ['development-readiness']
+        if not required or any(results[key]['result'] != 'success' for key in required):
+            raise SystemExit('A prerequisite failed, was cancelled, or was skipped')
+        PYCODE
