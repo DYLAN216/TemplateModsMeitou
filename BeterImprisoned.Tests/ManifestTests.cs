@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using Meitou.Modding;
 
@@ -10,10 +11,14 @@ public sealed class ManifestTests
     {
         using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "meitou.json")));
         var root = manifest.RootElement;
-        var entry = typeof(BeterImprisonedEntry).Assembly.GetType(root.GetProperty("entry").GetString()!);
+        var entryName = root.GetProperty("entry").GetString();
+
+        Assert.False(string.IsNullOrWhiteSpace(entryName));
+        var modAssembly = Assembly.Load("BeterImprisoned");
+        var entry = modAssembly.GetType(entryName!);
 
         Assert.NotNull(entry);
         Assert.True(typeof(IMod).IsAssignableFrom(entry));
-        Assert.Equal(BeterImprisonedEntry.Id, root.GetProperty("id").GetString());
+        Assert.Equal("dylan.beter-imprisoned", root.GetProperty("id").GetString());
     }
 }
