@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.1.1",
+    "lines": [
+      "Prevent confiscated prison items from being restored after a self-escape from a prison cage.",
+      "Persist the forfeiture state on each confiscated item so sentence expiry and save/load do not re-enable restoration."
+    ]
+  },
+  {
     "version": "0.1.0",
     "lines": [
       "Initial native implementation for routing backpacks after capture.",
