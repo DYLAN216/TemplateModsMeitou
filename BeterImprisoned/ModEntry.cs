@@ -353,10 +353,14 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                 }
             }
 
-            TryRefreshCharacterEquipment(_population, captive, out _);
+            if (!TryRefreshCharacterEquipment(_population, captive, out var refreshDetail))
+                _context.LogError($"[Capture] Equipment moved, but captive refresh failed: {refreshDetail}");
 
             if (request.Kind == CaptureKind.Slavery && dropped > 0 && !request.FallbackCharacter.IsNone)
                 PostCaptureLootSystem.RegisterLootSite(position, request.FallbackCharacter);
+
+            if (failed > 0 && !backpackTransferFailed && !prisonTransferFailed)
+                _context.LogError($"[Capture] {failed} item operation(s) failed while processing {captive.Name}; failed items were retained or rolled back where possible.");
 
             if (movedToCaptor + dropped > 0)
             {
@@ -495,9 +499,6 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
 
         if (matches.Count == 1)
             return matches[0];
-
-        if (matches.Count > 1)
-        else
 
         // CharacterId's default value can be a real character (for example 0.0).
         // Never use default as the "not found" sentinel.
