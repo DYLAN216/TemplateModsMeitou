@@ -1096,6 +1096,8 @@ internal sealed class PostCaptureLootSystem : ITickSystem
         if (allGround is null)
             return;
 
+        // Index ground items once per scan. Each loot site then visits only nearby
+        // spatial cells instead of filtering the complete world item list.
         var items = new List<(int Id, Vector3 Position)>();
         foreach (var ground in allGround)
         {
@@ -1106,6 +1108,8 @@ internal sealed class PostCaptureLootSystem : ITickSystem
                 items.Add((itemId, p));
         }
 
+        var itemIndex = BuildSpatialIndex(items, item => item.Position, SiteRadius);
+        Dictionary<GridCell, List<SpatialEntry<(int Slot, CharacterCold Cold, Vector3 Position)>>>? characterIndex = null;
         var aliveSites = new List<LootSite>();
         foreach (var site in sites)
         {
@@ -1116,40 +1120,49 @@ internal sealed class PostCaptureLootSystem : ITickSystem
             if (captor is null)
                 continue;
 
-            var siteItems = items.Where(i => Vector3.DistanceSquared(i.Position, site.Position) <= SiteRadius * SiteRadius).ToArray();
-            if (siteItems.Length == 0)
+            var siteItems = FindSpatialCandidates(itemIndex, site.Position, SiteRadius, SiteRadius);
+            if (siteItems.Count == 0)
                 continue;
 
-            var nearby = new List<(int Slot, CharacterCold Cold, Vector3 Position)>();
-            for (var slot = 0; slot < world.Characters.HighWater; slot++)
+            // Build the living-character snapshot/index only once per Think pass,
+            // and only if at least one site has loot worth considering.
+            if (characterIndex is null)
             {
-                if (!world.Characters.Previous[slot].Alive) continue;
-                var cold = world.Characters.Cold(slot);
-                if (cold?.Inventory is null) continue;
-                var pos = world.Characters.Previous[slot].Position;
-                if (Vector3.DistanceSquared(pos, site.Position) > ThreatRadius * ThreatRadius) continue;
-                nearby.Add((slot, cold, pos));
+                var characters = new List<(int Slot, CharacterCold Cold, Vector3 Position)>();
+                for (var slot = 0; slot < world.Characters.HighWater; slot++)
+                {
+                    if (!world.Characters.Previous[slot].Alive) continue;
+                    var cold = world.Characters.Cold(slot);
+                    if (cold?.Inventory is null) continue;
+                    characters.Add((slot, cold, world.Characters.Previous[slot].Position));
+                }
+
+                characterIndex = BuildSpatialIndex(characters, character => character.Position, ThreatRadius);
             }
 
+            var nearby = FindSpatialCandidates(characterIndex, site.Position, ThreatRadius, ThreatRadius);
             // Only factions that Meitou currently considers hostile pause looting.
             // Neutral and allied factions may be nearby without blocking the captor's group.
             var hostileNearby = nearby.Any(n =>
-                !Equals(n.Cold.Faction, captor.Faction) &&
-                IsCurrentlyHostile(n.Cold.Faction, captor.Faction));
-            var groupBusy = nearby.Any(n => Equals(n.Cold.Faction, captor.Faction) && LooksCombatBusy(n.Cold));
+                !Equals(n.Value.Cold.Faction, captor.Faction) &&
+                IsCurrentlyHostile(n.Value.Cold.Faction, captor.Faction));
+            var groupBusy = nearby.Any(n =>
+                Equals(n.Value.Cold.Faction, captor.Faction) && LooksCombatBusy(n.Value.Cold));
             if (hostileNearby || groupBusy)
             {
                 aliveSites.Add(site with { Age = site.Age + 1 });
                 continue;
             }
 
-            foreach (var npc in nearby.Where(n => Equals(n.Cold.Faction, captor.Faction)))
+            foreach (var candidate in nearby)
             {
-                if (LooksCombatBusy(npc.Cold))
+                var npc = candidate.Value;
+                if (!Equals(npc.Cold.Faction, captor.Faction) || LooksCombatBusy(npc.Cold))
                     continue;
 
-                foreach (var item in siteItems)
+                foreach (var itemEntry in siteItems)
                 {
+                    var item = itemEntry.Value;
                     var key = (world.Characters.IdOf(npc.Slot), item.Id);
                     if (_issued.TryGetValue(key, out var last) && _tick - last < RetryTicks)
                         continue;
@@ -1290,6 +1303,60 @@ internal sealed class PostCaptureLootSystem : ITickSystem
         }
 
         return null;
+    }
+
+    private readonly record struct GridCell(int X, int Y, int Z);
+    private readonly record struct SpatialEntry<T>(int Order, T Value, Vector3 Position);
+
+    private static GridCell ToGridCell(Vector3 position, float cellSize) => new(
+        (int)MathF.Floor(position.X / cellSize),
+        (int)MathF.Floor(position.Y / cellSize),
+        (int)MathF.Floor(position.Z / cellSize));
+
+    private static Dictionary<GridCell, List<SpatialEntry<T>>> BuildSpatialIndex<T>(
+        IReadOnlyList<T> values,
+        Func<T, Vector3> getPosition,
+        float cellSize)
+    {
+        var index = new Dictionary<GridCell, List<SpatialEntry<T>>>();
+        for (var i = 0; i < values.Count; i++)
+        {
+            var value = values[i];
+            var position = getPosition(value);
+            var cell = ToGridCell(position, cellSize);
+            if (!index.TryGetValue(cell, out var bucket))
+            {
+                bucket = new List<SpatialEntry<T>>();
+                index.Add(cell, bucket);
+            }
+            bucket.Add(new SpatialEntry<T>(i, value, position));
+        }
+        return index;
+    }
+
+    private static List<SpatialEntry<T>> FindSpatialCandidates<T>(
+        Dictionary<GridCell, List<SpatialEntry<T>>> index,
+        Vector3 center,
+        float cellSize,
+        float radius)
+    {
+        var centerCell = ToGridCell(center, cellSize);
+        var candidates = new List<SpatialEntry<T>>();
+        for (var x = -1; x <= 1; x++)
+        for (var y = -1; y <= 1; y++)
+        for (var z = -1; z <= 1; z++)
+        {
+            var cell = new GridCell(centerCell.X + x, centerCell.Y + y, centerCell.Z + z);
+            if (index.TryGetValue(cell, out var bucket))
+                candidates.AddRange(bucket);
+        }
+
+        // Preserve the original world enumeration / character-slot order. That
+        // keeps NPC target selection deterministic relative to the previous code.
+        candidates.Sort((a, b) => a.Order.CompareTo(b.Order));
+        var radiusSquared = radius * radius;
+        candidates.RemoveAll(candidate => Vector3.DistanceSquared(candidate.Position, center) > radiusSquared);
+        return candidates;
     }
 
     private static object? ReadMember(object? instance, string name)
