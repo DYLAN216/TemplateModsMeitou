@@ -88,3 +88,11 @@ The current nearest-container choice inside the cage's building is still a heuri
 - Removed the periodic `Player poll` heartbeat and informational `CaptureDebug` messages from capture observation and processing. Error-level diagnostics remain, with a stable `[Capture]` prefix.
 - Both beta and release package workflows remove all top-level publish outputs except `BeterImprisoned.dll`, optional `BeterImprisoned.pdb`, `BeterImprisoned.mod`, and `meitou.json`. The reusable release packer can additionally copy mod-owned `items/` and imported model assets, but this repository contains neither directory. The approximately 100 MB of runtime dependencies is therefore not included in the generated mod ZIP; the game supplies its own assemblies.
 - The full-container restoration scan is intentionally unchanged in this patch; performance optimization is deferred to a separate task as requested.
+
+
+## Bail restoration correction
+
+- Paying bail is a valid restoration path even though the sentence has not been served. The previous implementation logged `HeldCause.Bailed` but then incorrectly required `FixtureRegistry.SentenceServed`, leaving confiscated items in containers.
+- Bail eligibility is now queued from both the held-state callback and the cleared-crime event (deduplicated by character identity), then persisted on each confiscated item with a `bailed:<owner-hex>` tag during serial `Inputs`.
+- The restoration scan recognizes that durable marker and bypasses only the sentence-served predicate for bailed characters. Escaped markers remain excluded. Partially restored items retain their bail marker for retry after save/load or when inventory space becomes available.
+- CI and an in-game bail/save-load test are required before treating the correction as verified.
