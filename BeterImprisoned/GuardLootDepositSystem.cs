@@ -227,7 +227,8 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
 
         foreach (var candidate in world.Fixtures.All)
         {
-            if (candidate.Contents is null ||
+            if (candidate.Kind == FixtureKind.Cage ||
+                candidate.Contents is null ||
                 request.ExcludedContainers.Contains(candidate.Id))
                 continue;
 
@@ -338,6 +339,7 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
         if (!remaining)
         {
             _context.Log($"[GuardLoot] Guard '{guard.Name}' deposited {deposited} item(s) from prisoner {request.Prisoner} into nearby storage '{fixture.Id}'.");
+            TaskStart.Stand(world.Characters, guardSlot);
             _pending.Remove(request);
             return;
         }
