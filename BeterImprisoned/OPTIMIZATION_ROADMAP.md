@@ -9,7 +9,7 @@ Rule: preserve gameplay behavior already validated in-game. Do not merge or publ
 
 - [x] Stage 0 — Audit current branch and verify the relevant Meitou v0.56.0 APIs.
 - [x] Stage 1 — Cache reflection entry points; CI passed on commit `6715e7c` (gameplay validation remains pending).
-- [ ] Stage 2 — Reduce repeated NPC-looting scans without changing target choice, threat rules, or native pickup behavior (implementation committed; CI and in-game validation pending).
+- [x] Stage 2 — Reduce repeated NPC-looting scans without changing target choice, threat rules, or native pickup behavior (implementation committed; CI passed on PR head `b2d5b86`; in-game validation pending).
 - [ ] Stage 3 — Optimize prisoner-restoration indexing while preserving durable item tags, save/load recovery, and retry behavior.
 - [ ] Stage 4 — Investigate native slavery/owner-change observers; retain polling as fallback until coverage is proven.
 - [ ] Stage 5 — Add low-overhead measurements and complete the performance/gameplay regression matrix.
@@ -73,7 +73,7 @@ Changes:
 - Keep the 15-tick interval, 1800 site radius, 2600 threat radius, 90-tick retry window, faction logic, and native pickup routine unchanged.
 
 Validation pending:
-- [ ] CI/build and package validation pass on the latest commit.
+- [x] CI/build and package validation pass on latest PR head `b2d5b86` (run #65, success).
 - [ ] No change to which items are eligible for pickup.
 - [ ] No neutral/allied faction false threat.
 - [ ] Hostiles still pause the affected site.
@@ -134,7 +134,7 @@ Test matrix:
 | Date | Commit | Stage | Result |
 |---|---|---|---|
 | 2026-12-28 | `34f056b` | 1 | Cached reflection entry points; CI passed, in-game validation pending. |
-| 2026-12-28 | `4569a9b` | 2 | Added per-pass spatial indexes for loot items and nearby characters; CI and in-game validation pending. |
+| 2026-12-28 | `4569a9b` / `b2d5b86` | 2 | Added per-pass spatial indexes; CI run #65 passed on PR head, in-game validation pending. |
 
 ## Safety boundaries
 
