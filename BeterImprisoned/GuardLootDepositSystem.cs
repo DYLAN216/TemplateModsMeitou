@@ -243,6 +243,7 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
         foreach (var candidate in world.Fixtures.All)
         {
             if (candidate.Kind == FixtureKind.Cage ||
+                candidate.Lock is { EffectivelyLocked: true } ||
                 candidate.Contents is null ||
                 request.ExcludedContainers.Contains(candidate.Id) ||
                 !world.Fixtures.CanUse(world, guard, candidate))
@@ -335,6 +336,8 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
         {
             if (!inventory.Items.Contains(item) ||
                 item.Owner != request.Prisoner ||
+                fixture.Lock is { EffectivelyLocked: true } ||
+                !world.Fixtures.CanUse(world, guard, fixture) ||
                 world.StorageRank(guardId, fixture.Id, StorageUse.Put, item.Record) == StoragePriority.Forbidden)
                 continue;
 
