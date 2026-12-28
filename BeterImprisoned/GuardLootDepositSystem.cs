@@ -229,7 +229,8 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
         {
             if (candidate.Kind == FixtureKind.Cage ||
                 candidate.Contents is null ||
-                request.ExcludedContainers.Contains(candidate.Id))
+                request.ExcludedContainers.Contains(candidate.Id) ||
+                !world.Fixtures.CanUse(world, guard, candidate))
                 continue;
 
             var distance = Vector3.DistanceSquared(at, candidate.Position);
