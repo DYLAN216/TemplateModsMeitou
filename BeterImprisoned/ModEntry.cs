@@ -1099,11 +1099,13 @@ internal sealed class PostCaptureLootSystem : ITickSystem
                 nearby.Add((slot, cold, pos));
             }
 
-            // Conservative threat gate: any non-allied faction in the area pauses
-            // looting. This avoids treating an unknown faction relationship as safe.
-            var hostileOrUnknownNearby = nearby.Any(n => !Equals(n.Cold.Faction, captor.Faction));
+            // Only factions that Meitou currently considers hostile pause looting.
+            // Neutral and allied factions may be nearby without blocking the captor's group.
+            var hostileNearby = nearby.Any(n =>
+                !Equals(n.Cold.Faction, captor.Faction) &&
+                IsCurrentlyHostile(n.Cold.Faction, captor.Faction));
             var groupBusy = nearby.Any(n => Equals(n.Cold.Faction, captor.Faction) && LooksCombatBusy(n.Cold));
-            if (hostileOrUnknownNearby || groupBusy)
+            if (hostileNearby || groupBusy)
             {
                 aliveSites.Add(site with { Age = site.Age + 1 });
                 continue;
