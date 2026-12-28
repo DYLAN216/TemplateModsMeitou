@@ -55,9 +55,7 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
         // prisoner has entered the cage.
         if (change.After == HeldState.Imprisoned && change.Before != HeldState.Imprisoned)
         {
-            foreach (var request in _pending.Where(request => request.Prisoner == change.Character))
-                request.Escaped = false;
-
+            QueueCarriersForPrisoner(world, change.Character, escaped: false);
             AddRequest(change.Character, change.By);
             return;
         }
@@ -66,18 +64,9 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
             return;
 
         if (change.Cause == HeldCause.Bailed)
-        {
-            foreach (var request in _pending.Where(request => request.Prisoner == change.Character))
-            {
-                request.Bailed = true;
-                request.Escaped = false;
-            }
-        }
+            QueueCarriersForPrisoner(world, change.Character, bailed: true, escaped: false);
         else if (change.Cause == HeldCause.GotOut)
-        {
-            foreach (var request in _pending.Where(request => request.Prisoner == change.Character))
-                request.Escaped = true;
-        }
+            QueueCarriersForPrisoner(world, change.Character, escaped: true);
     }
 
     public void SlowWorld(World world)
@@ -278,7 +267,7 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
 
     private DepositRequest? AddRequest(CharacterId prisoner, CharacterId guard)
     {
-        if (prisoner.IsNone || guard.IsNone)
+        if (prisoner.IsNone || guard.IsNone || prisoner == guard)
             return null;
 
         var existing = _pending.FirstOrDefault(request =>
@@ -289,6 +278,48 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
         var created = new DepositRequest(prisoner, guard);
         _pending.Add(created);
         return created;
+    }
+
+    // A prisoner may have been bailed, escaped or recaptured after a save/load,
+    // when the in-memory request no longer exists. Rebuild requests for every
+    // NPC currently carrying this prisoner's tagged items at those rare events.
+    private void QueueCarriersForPrisoner(
+        World world,
+        CharacterId prisoner,
+        bool? bailed = null,
+        bool? escaped = null)
+    {
+        if (prisoner.IsNone)
+            return;
+
+        var prisonerTag = world.LastingIds.GetOrGive(prisoner).ToString();
+        var characters = world.Characters;
+
+        for (var slot = 0; slot < characters.HighWater; slot++)
+        {
+            if (!characters.Previous[slot].Alive)
+                continue;
+
+            var carrier = characters.Cold(slot);
+            if (carrier is not { IsPlayer: false, Inventory: { } inventory })
+                continue;
+
+            if (!inventory.Items.Any(item =>
+                !item.LockedOn &&
+                item.Contents is null &&
+                item.Section == "main" &&
+                IsPrisonerItem(item, prisoner, prisonerTag)))
+                continue;
+
+            var request = AddRequest(prisoner, characters.IdOf(slot));
+            if (request is null)
+                continue;
+
+            if (bailed.HasValue)
+                request.Bailed = bailed.Value;
+            if (escaped.HasValue)
+                request.Escaped = escaped.Value;
+        }
     }
 
     private bool IsPrisonerItem(ItemInstance item, CharacterId prisoner, string prisonerTag)
