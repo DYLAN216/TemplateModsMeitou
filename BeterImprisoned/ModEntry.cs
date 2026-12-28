@@ -353,9 +353,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                 }
             }
 
-            if (TryRefreshCharacterEquipment(_population, captive, out var refreshDetail))
-            else
-                _context.LogError($"[Capture] Equipment moved, but captive refresh failed: {refreshDetail}");
+            TryRefreshCharacterEquipment(_population, captive, out _);
 
             if (request.Kind == CaptureKind.Slavery && dropped > 0 && !request.FallbackCharacter.IsNone)
                 PostCaptureLootSystem.RegisterLootSite(position, request.FallbackCharacter);
