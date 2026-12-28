@@ -72,8 +72,8 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
     public void SlowWorld(World world)
     {
         // Recover pending work after save/load without scanning every character
-        // on every tick. Only guards carrying items owned by a current prisoner
-        // are added.
+        // on every tick. Only NPC carriers holding this mod's durable prisoner
+        // tags are added, including items already marked for bail or escape.
         if (++_recoveryTicks < RecoveryScanIntervalTicks)
             return;
 
