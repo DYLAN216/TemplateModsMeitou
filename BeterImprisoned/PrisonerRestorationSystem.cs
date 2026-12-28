@@ -267,7 +267,6 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
 
                     if (limbStored)
                     {
-                        ClearOwnerTag(destination, ownerTag);
                         restored++;
                     }
                     else
