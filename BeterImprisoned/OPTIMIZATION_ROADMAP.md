@@ -8,8 +8,8 @@ Rule: preserve gameplay behavior already validated in-game. Do not merge or publ
 ## Status
 
 - [x] Stage 0 — Audit current branch and verify the relevant Meitou v0.56.0 APIs.
-- [ ] Stage 1 — Cache reflection entry points; run CI and review the resulting package.
-- [ ] Stage 2 — Reduce repeated NPC-looting scans without changing target choice, threat rules, or native pickup behavior.
+- [x] Stage 1 — Cache reflection entry points; CI passed on commit `6715e7c` (gameplay validation remains pending).
+- [ ] Stage 2 — Reduce repeated NPC-looting scans without changing target choice, threat rules, or native pickup behavior (implementation committed; CI and in-game validation pending).
 - [ ] Stage 3 — Optimize prisoner-restoration indexing while preserving durable item tags, save/load recovery, and retry behavior.
 - [ ] Stage 4 — Investigate native slavery/owner-change observers; retain polling as fallback until coverage is proven.
 - [ ] Stage 5 — Add low-overhead measurements and complete the performance/gameplay regression matrix.
@@ -42,9 +42,11 @@ Changes:
 - Preserve the existing fallback when a method cannot be resolved.
 - Keep faction relation checks live on each evaluation.
 
-Validation still required:
-- [ ] CI/build succeeds on the PR branch.
-- [ ] Package and engine-reference checks pass.
+Automated validation:
+- [x] CI/build succeeds on commit `6715e7cf5817cbf655529efd3a9826b4aaaf8071`.
+- [x] Package and engine-reference checks pass.
+
+Gameplay validation still required:
 - [ ] Capturing a prisoner still refreshes the captive's equipment.
 - [ ] NPC looting still starts native pickup tasks.
 - [ ] Neutral/allied factions do not pause looting.
@@ -61,7 +63,17 @@ Scope:
 - Keep the existing 15-tick scan interval, threat radius, site radius, retry window, faction rules, and one-pickup-order-per-NPC-per-pass behavior unless a separately reviewed change is necessary.
 - Continue delegating movement and pickup to Meitou's native AI.
 
-Acceptance:
+Implementation commit: `4569a9bb6dc502573485bd719c2c366479a5be6b`
+
+Changes:
+- Build a 3D spatial index for ground items once per scan pass.
+- Build a living-character snapshot and spatial index lazily once per scan pass, not once per loot site.
+- Query only the 27 neighboring cells and apply the original exact distance check.
+- Preserve original ground-item enumeration order and character-slot order before evaluating candidates, so target selection remains deterministic relative to the previous implementation.
+- Keep the 15-tick interval, 1800 site radius, 2600 threat radius, 90-tick retry window, faction logic, and native pickup routine unchanged.
+
+Validation pending:
+- [ ] CI/build and package validation pass on the latest commit.
 - [ ] No change to which items are eligible for pickup.
 - [ ] No neutral/allied faction false threat.
 - [ ] Hostiles still pause the affected site.
@@ -121,7 +133,8 @@ Test matrix:
 
 | Date | Commit | Stage | Result |
 |---|---|---|---|
-| 2026-12-28 | `34f056b` | 1 | Cached reflection entry points; CI and in-game validation pending. |
+| 2026-12-28 | `34f056b` | 1 | Cached reflection entry points; CI passed, in-game validation pending. |
+| 2026-12-28 | `4569a9b` | 2 | Added per-pass spatial indexes for loot items and nearby characters; CI and in-game validation pending. |
 
 ## Safety boundaries
 
