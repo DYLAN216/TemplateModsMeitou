@@ -38,7 +38,6 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
     private readonly List<CaptureRequest> _pending = [];
     private readonly Dictionary<CharacterId, byte> _lastSlaveState = [];
     private readonly Dictionary<CharacterId, CharacterId> _lastSlaveOwner = [];
-    private int _slowWorldPasses;
     private const float NearbyRecipientRadius = 1000f;
 
     public CaptureTransferSystem(ModContext context, PopulationData population, ModSettings settings)
@@ -53,7 +52,6 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
         // Log every actual held-state transition first. This tells us whether
         // putting shackles on a character is represented by this observer in 0.51.
         if (change.Before != change.After)
-            _context.Log($"[CaptureDebug] Held-state event: character={change.Character}, before={change.Before}, after={change.After}, by={change.By}, fixture={change.Fixture}");
 
         if (change.Before == HeldState.Imprisoned || change.After != HeldState.Imprisoned)
             return;
@@ -64,7 +62,6 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
         if (!change.By.IsNone && world.Characters.IsAlive(change.By))
             captorPosition = world.Characters.Previous[change.By.Slot].Position;
 
-        _context.Log($"[CaptureDebug] Prison capture queued: character={change.Character}, captor={change.By}, fixture={change.Fixture}, captorPosition={captorPosition}");
         _pending.Add(new CaptureRequest(change.Character, CaptureKind.Prison, change.Fixture, change.By, captorPosition));
     }
 
@@ -96,7 +93,6 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                     (currentState == 1 || !currentOwner.IsNone))
                 {
                     var inferredCaptor = currentOwner.IsNone ? FindCapturingCharacter(world, id) : currentOwner;
-                    _context.Log($"[CaptureDebug] Player character already captured when first observed: character={id}, name={cold.Name}, slaveState={currentState}, owner={currentOwner}, inferredCaptor={inferredCaptor}");
                     _pending.Add(new CaptureRequest(id, CaptureKind.Slavery, null, inferredCaptor));
                 }
                 continue;
@@ -112,7 +108,6 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                 var inferredCaptor = currentOwner.IsNone
                     ? FindCapturingCharacter(world, id)
                     : currentOwner;
-                _context.Log($"[CaptureDebug] Slavery transition: character={id}, name={cold.Name}, slaveState={previousState}->{currentState}, owner={previousOwner}->{currentOwner}, inferredCaptor={inferredCaptor}");
                 _pending.Add(new CaptureRequest(id, CaptureKind.Slavery, null, inferredCaptor));
             }
 
@@ -126,21 +121,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
             _lastSlaveOwner.Remove(stale);
         }
 
-        // A low-frequency heartbeat confirms that SlowWorld is running and
-        // exposes the player's live slave state/owner even when no transition fires.
-        _slowWorldPasses++;
-        if (_slowWorldPasses % 30 == 0)
-        {
-            for (var slot = 0; slot < characters.HighWater; slot++)
-            {
-                if (!characters.Previous[slot].Alive)
-                    continue;
 
-                var cold = characters.Cold(slot);
-                if (cold is not null && cold.Faction == _population.PlayerFaction)
-                    _context.Log($"[CaptureDebug] Player poll: name={cold.Name}, slaveState={cold.SlaveState}, owner={cold.SlaveOwnerCharacter}, hasInventory={cold.Inventory is not null}, hasBackpack={cold.Inventory?.Backpack is not null}");
-            }
-        }
     }
 
     public void Inputs(World world, IReadOnlyList<SimCommand> commands)
@@ -172,7 +153,6 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
             if (Meitou.Simulation.Factions.SquadRegistry.IsAnimal(captive))
                 continue;
 
-            _context.Log($"[CaptureDebug] Processing request: character={request.Character}, name={captive.Name}, kind={request.Kind}, captorOrOwner={request.FallbackCharacter}");
             if (request.Kind == CaptureKind.Prison && !_settings.ConfiscateInPrison) continue;
             if (request.Kind == CaptureKind.Slavery && !_settings.ConfiscateForSlaves) continue;
             if (_settings.OnlyPlayerCharacters && captive.Faction != _population.PlayerFaction) continue;
@@ -204,7 +184,6 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
 
             if (wornItems.Length == 0)
             {
-                _context.Log($"[CaptureDebug] Capture detected, but {captive.Name} has no confiscatable inventory items.");
                 continue;
             }
 
@@ -233,7 +212,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                 var isLimb = IsLimbItem(item);
                 if (isLimb && !TryDetachLimb(world, request.Character, item, request.FallbackCharacter, out item))
                 {
-                    _context.LogError($"[CaptureDebug] Could not detach prosthetic '{originalItem.Name}' from {captive.Name}; it was left untouched.");
+                    _context.LogError($"[Capture] Could not detach prosthetic '{originalItem.Name}' from {captive.Name}; it was left untouched.");
                     failed++;
                     continue;
                 }
@@ -296,7 +275,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                 {
                     backpackTransferFailed = true;
                     failed++;
-                    _context.LogError($"[CaptureDebug] No recipient could accept backpack '{item.Name}' from {captive.Name}; it was kept on the captive for retry.");
+                    _context.LogError($"[Capture] No recipient could accept backpack '{item.Name}' from {captive.Name}; it was kept on the captive for retry.");
                     continue;
                 }
 
@@ -361,7 +340,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                     if (!Meitou.Simulation.Bodies.LimbSurgery.Fit(world, _population, request.Character, prosthetic))
                     {
                         try { sourceInventory.Add(prosthetic, false); }
-                        catch { _context.LogError($"[CaptureDebug] Could not return prosthetic '{prosthetic.Name}' to {captive.Name}."); }
+                        catch { _context.LogError($"[Capture] Could not return prosthetic '{prosthetic.Name}' to {captive.Name}."); }
                     }
                     prisonTransferFailed = true;
                     failed++;
@@ -373,22 +352,20 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                 else
                 {
                     try { sourceInventory.Add(prosthetic, false); }
-                    catch { _context.LogError($"[CaptureDebug] Could not preserve detached prosthetic '{prosthetic.Name}' for {captive.Name}."); }
+                    catch { _context.LogError($"[Capture] Could not preserve detached prosthetic '{prosthetic.Name}' for {captive.Name}."); }
                     failed++;
                 }
             }
 
             if (TryRefreshCharacterEquipment(_population, captive, out var refreshDetail))
-                _context.Log($"[CaptureDebug] Captive equipment refreshed: character={request.Character}, {refreshDetail}");
             else
-                _context.LogError($"[CaptureDebug] Equipment moved, but captive refresh failed: {refreshDetail}");
+                _context.LogError($"[Capture] Equipment moved, but captive refresh failed: {refreshDetail}");
 
             if (request.Kind == CaptureKind.Slavery && dropped > 0 && !request.FallbackCharacter.IsNone)
                 PostCaptureLootSystem.RegisterLootSite(position, request.FallbackCharacter);
 
             if (movedToCaptor + dropped > 0)
             {
-                _context.Log($"[CaptureDebug] Confiscation complete for {captive.Name}: transferred={movedToCaptor}, dropped={dropped}, failed={failed}.");
                 ShowConfiscationMessage(world, request.Character);
             }
 
@@ -397,7 +374,6 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                 // Keep retrying until a recipient inventory accepts the backpack.
                 // Unlike ordinary equipment, a backpack must never be abandoned or dropped.
                 _pending.Add(request with { Attempts = request.Attempts + 1 });
-                _context.Log($"[CaptureDebug] Backpack transfer for {captive.Name} remains _pending; it will be retried.");
             }
             else if (prisonTransferFailed)
             {
@@ -484,11 +460,10 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
         {
             var retry = request with { Attempts = request.Attempts + 1 };
             _pending.Add(retry);
-            _context.Log($"[CaptureDebug] {reason} Retrying ({retry.Attempts}/{maxRetries}).");
         }
         else
         {
-            _context.LogError($"[CaptureDebug] {reason} Giving up after {maxRetries} retries. No item was intentionally destroyed.");
+            _context.LogError($"[Capture] {reason} Giving up after {maxRetries} retries. No item was intentionally destroyed.");
         }
     }
 
@@ -521,7 +496,6 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
             if (HasTarget(actor, captiveId) || HasTarget(hot, captiveId))
             {
                 matches.Add(actorId);
-                _context.Log($"[CaptureDebug] Captor inferred from active capture action: actor={actorId}, captive={captiveId}, action={captureText}");
             }
         }
 
@@ -529,9 +503,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
             return matches[0];
 
         if (matches.Count > 1)
-            _context.Log($"[CaptureDebug] Ambiguous captor inference for captive={captiveId}; matches={string.Join(",", matches)}. No destination selected.");
         else
-            _context.Log($"[CaptureDebug] No active capture actor with a matching target was exposed for captive={captiveId}.");
 
         // CharacterId's default value can be a real character (for example 0.0).
         // Never use default as the "not found" sentinel.
@@ -543,11 +515,10 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
         const string message = "EQUIPMENT CONFISCATED!";
         if (TryPublishSpeechBubble(world, character, message))
         {
-            _context.Log($"[CaptureDebug] Overhead message displayed for character={character}: {message}");
             return;
         }
 
-        _context.LogError($"[CaptureDebug] Backpack was transferred, but Meitou's speech-bubble API could not be resolved for character={character}. Message not displayed.");
+        _context.LogError($"[Capture] Backpack was transferred, but Meitou's speech-bubble API could not be resolved for character={character}. Message not displayed.");
     }
 
     // Meitou exposes speech-bubble publishing in its simulation/client assemblies,
@@ -847,10 +818,9 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
 
     private static bool IsConfiscatableInventoryItem(ItemInstance item)
     {
-        // Prisoner Shackles are part of the capture/restraint state and must
-        // remain on the captive. Every other item returned by Inventory.All()
-        // is eligible, including ordinary inventory contents and equipped gear.
-        return !string.Equals(item.Name, "Prisoner Shackles", StringComparison.OrdinalIgnoreCase);
+        // Meitou identifies shackles by their lock state, independently of the
+        // localized display name (including Hive prisoner shackles).
+        return !LockSystem.IsShackles(item);
     }
 
     private static bool IsLimbItem(ItemInstance item)
