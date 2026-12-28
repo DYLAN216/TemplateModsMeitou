@@ -49,10 +49,6 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
 
     public void HeldStateChanged(World world, in HeldStateChange change)
     {
-        // Log every actual held-state transition first. This tells us whether
-        // putting shackles on a character is represented by this observer in 0.51.
-        if (change.Before != change.After)
-
         if (change.Before == HeldState.Imprisoned || change.After != HeldState.Imprisoned)
             return;
 
