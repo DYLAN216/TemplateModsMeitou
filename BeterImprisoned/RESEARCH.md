@@ -1,0 +1,73 @@
+# BeterImprisoned research
+
+## Scope
+
+BeterImprisoned is a native Meitou code mod. It does not depend on KenshiLua, RE_Kenshi or BepInEx, and does not reuse the previous confiscation mod or PR #1.
+
+The intended behavior is to preserve the captive's backpack and all backpack contents, then place the backpack in the correct destination after a real capture or imprisonment. Weapons and armour remain under vanilla behavior.
+
+## Original mod behavior reference
+
+The supplied original Lua mod registered these capture-related callbacks:
+
+- `Character::setChainedMode`
+- `Character::changeSlaveOwner`
+- `Character::setPrisonMode`
+
+It queued the callback information and performed inventory changes later from `GameWorld::charsUpdate`, rather than mutating inventories in the event callback. This is documented from inspection of the supplied ZIP in the migration notes.
+
+These Lua event names are not assumed to be public C# API names. The native implementation must use Meitou's verified observer/system contracts.
+
+## Verified Meitou observer API
+
+Source reviewed in `VlcekM/MeitouClient`:
+
+- `IHeldStateObserver` is a public observer interface in `Meitou.Simulation.Locks` and extends `ITickSystem`.
+- Meitou registers a system against every observer interface it implements.
+- `HeldStateChanged(World, in HeldStateChange)` is delivered serially after the slow world.
+- `HeldStateChange` provides tick, character, before/after `HeldState`, fixture id, `HeldCause`, and actor.
+- Observer callbacks are read-only. They may read the world and update their own state, but must not mutate characters or other world state.
+- Therefore, the observer records the transition and defers inventory changes to the next `Inputs` phase.
+- A transition into `HeldState.Imprisoned` has `HeldCause.Other` in the current engine contract; that cause alone does not distinguish voluntary cage entry from capture.
+- Release causes include `Released`, `Bought`, `Lifted`, `GotOut`, and `Bailed`.
+
+## Detection implementation
+
+The system uses three complementary signals:
+
+1. `World.Fixtures.CagingsOf(world.Tick)` after `StandardParts.Ai`, when a carrier or newly started sentence/slave state validates the event.
+2. `IHeldStateObserver` for transitions into `HeldState.Imprisoned`. The observer queues the notice and the system processes it during `Inputs`, never inside the read-only callback.
+3. A serial snapshot of `CharacterCold.SlaveState` to detect transitions into slave state when enslavement happens without a caging event.
+
+A held-state transition alone is not enough to confiscate because voluntary cage entry is also reported as `HeldCause.Other`. The queued observer path requires independent evidence: a positive sentence length or slave state 1. This avoids treating an ordinary voluntary cage entry as capture.
+
+The caging path and held-observer path share a per-tick/character de-duplication set so the same capture is not processed twice. Release transitions are observed for diagnostics but do not trigger confiscation.
+
+## Destination policy
+
+- Prison sentence: use a container in the cage's placed building.
+- Slavery in a city, camp, or mine: use a container in the cage's placed building.
+- Slavery in the open, or where no valid local container exists: use the slave master's squad leader inventory.
+- If a carrier is recorded and the slave-owner route is unavailable, use the carrier inventory as fallback.
+- If no valid destination can be resolved, leave the backpack equipped.
+- Preserve the backpack as the same item instance with its contents intact.
+- Do not manage weapons or armour; vanilla behavior owns those.
+
+The current nearest-container choice inside the cage's building is still a heuristic and requires in-game verification. Do not claim it always selects the correct prison storage until tested.
+
+## Inventory API findings
+
+- `InventoryCommands.MoveUnits(Inventory owner, ItemInstance item, int count, Inventory into)` moves an item to a destination inventory's main grid.
+- Passing count 0 attempts to move the whole item.
+- If the destination rejects the item, the engine restores it to its original source inventory. This is the rollback path.
+- The implementation moves the backpack item itself, not its contents individually.
+
+## Template and project constraints
+
+- Keep the official template layout, `meitou.json`, project references, `IMod` entry, `ModContext.AddSystem` registration, solution, tests and CI packaging.
+- Do not modify the `engine` submodule.
+- Do not push to `beta`, `main` or `release`.
+- Keep work on `feature/beter-imprisoned-clean`; PR #1 remains untouched.
+- Supported Meitou versions start at v0.43.0 (`gameVersion: >=0.43.0`). The compatibility floor check must validate the oldest released version admitted by that range; versions before v0.43.0 are intentionally out of scope.
+- Build and RefCheck must pass before the new DLL is treated as installable.
+- In-game verification remains required for capture variants, destination selection, voluntary cage entry, release, escape, recapture and full destinations.
