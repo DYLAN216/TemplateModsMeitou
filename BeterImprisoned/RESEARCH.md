@@ -96,3 +96,12 @@ The current nearest-container choice inside the cage's building is still a heuri
 - Bail eligibility is now queued from both the held-state callback and the cleared-crime event (deduplicated by character identity), then persisted on each confiscated item with a `bailed:<owner-hex>` tag during serial `Inputs`.
 - The restoration scan recognizes that durable marker and bypasses only the sentence-served predicate for bailed characters. Escaped markers remain excluded. Partially restored items retain their bail marker for retry after save/load or when inventory space becomes available.
 - CI and an in-game bail/save-load test are required before treating the correction as verified.
+
+
+## Recapture restoration correction
+
+- A transition from any non-imprisoned held state into `HeldState.Imprisoned` is recorded by `PrisonerRestorationSystem` as a recapture signal. The observer remains read-only; it queues the character identity for the serial `Inputs` phase.
+- During `Inputs`, the system resolves the character's `LastingId` and changes only that owner's stored item tags from `escaped:<owner-hex>` back to the ordinary `<owner-hex>` marker.
+- This does not immediately return items. The normal restoration gate still requires the character to be out of prison and `FixtureRegistry.SentenceServed` to confirm completion of the new sentence. Bail restoration remains an independent valid path.
+- If the character escapes again, the next `GotOut` transition marks the currently stored owner-tagged items as escaped again. Items remain durable in containers throughout the cycle.
+- Required in-game regression: capture and confiscate; escape; verify no return; get recaptured with an empty inventory; serve the new sentence; verify the original stored items return. Also recheck bail, ordinary sentence completion, and save/load while escaped and after recapture.
