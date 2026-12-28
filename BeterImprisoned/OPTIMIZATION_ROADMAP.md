@@ -10,7 +10,7 @@ Rule: preserve gameplay behavior already validated in-game. Do not merge or publ
 - [x] Stage 0 — Audit current branch and verify the relevant Meitou v0.56.0 APIs.
 - [x] Stage 1 — Cache reflection entry points; CI passed on commit `6715e7c` (gameplay validation remains pending).
 - [x] Stage 2 — Reduce repeated NPC-looting scans without changing target choice, threat rules, or native pickup behavior (implementation committed; CI passed on PR head `b2d5b86`; in-game validation pending).
-- [ ] Stage 3 — Optimize prisoner-restoration indexing while preserving durable item tags, save/load recovery, and retry behavior.
+- [ ] Stage 3 — Optimize prisoner-restoration indexing while preserving durable item tags, save/load recovery, and retry behavior (first transfer-path optimization committed; CI and in-game validation pending).
 - [ ] Stage 4 — Investigate native slavery/owner-change observers; retain polling as fallback until coverage is proven.
 - [ ] Stage 5 — Add low-overhead measurements and complete the performance/gameplay regression matrix.
 
@@ -82,6 +82,18 @@ Validation pending:
 
 ## Stage 3 — Prisoner restoration scan
 
+Initial implementation commit: `e136b0a24aa87ce0b6d772f86106b821964730d0` (follow-up cleanup: `7735d3d0fd39d2335f0900e8ab3834327d5001e3`).
+
+First optimization:
+- Remove this mod's owner tag immediately before calling Meitou's native `InventoryCommands.MoveInto`.
+- Meitou v0.56.0's `MoveInto` splits stacks with `ItemInstance.WithQuantity()`, which copies the current tags. The transferred unit therefore arrives without this mod's tag.
+- Meitou's `Inventory.AddTo` only merges items with matching tags, so the untagged unit can merge with ordinary destination stacks.
+- Restore the exact original owner tag only when the original stack remains in the source inventory after the transfer (partial move or failed move).
+- Apply the same untagged-add behavior to the prosthetic fallback path; restore the owner tag if rollback to the source is needed.
+- Remove the destination-wide `ClearOwnerTag` traversal.
+
+This avoids enumerating the entire destination inventory after each successful transfer. It does not change the durable owner-tag source of truth for items that remain in containers.
+
 Scope:
 - Profile the fixture/container/item traversal and repeated inventory enumeration.
 - Consider a transient index keyed by durable owner tag, rebuilt after load and invalidated/reconciled after transfers.
@@ -90,6 +102,7 @@ Scope:
 - Keep periodic recovery scans until an equivalent recovery mechanism is demonstrated.
 
 Acceptance:
+- [ ] CI/build and package validation pass for the transfer-path optimization.
 - [ ] Ordinary sentence completion restores items.
 - [ ] Bail restores items.
 - [ ] Escape does not restore items.
@@ -135,6 +148,7 @@ Test matrix:
 |---|---|---|---|
 | 2026-12-28 | `34f056b` | 1 | Cached reflection entry points; CI passed, in-game validation pending. |
 | 2026-12-28 | `4569a9b` / `b2d5b86` | 2 | Added per-pass spatial indexes; CI run #65 passed on PR head, in-game validation pending. |
+| 2026-12-28 | `e136b0a` / `7735d3d` | 3 | Avoided destination-wide tag cleanup scans by transferring untagged units and restoring tags only on source remainders; CI and in-game validation pending. |
 
 ## Safety boundaries
 
