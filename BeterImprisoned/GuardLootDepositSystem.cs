@@ -5,6 +5,7 @@ using Meitou.Simulation.Items;
 using Meitou.Simulation.Kidnap;
 using Meitou.Simulation.Locks;
 using Meitou.Simulation.Movement;
+using Meitou.Simulation.Population;
 using System.Numerics;
 using System.Reflection;
 
@@ -19,7 +20,7 @@ namespace ConfiscateBackpackOnCaptureMeitou;
 internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
 {
     private const float StorageSearchRadius = 1000f;
-    private const float ArrivalRadius = 35f;
+    private const float ArrivalRadius = 20f;
     private const int RetryDelayTicks = 30;
     private const int RecoveryScanIntervalTicks = 60;
 
@@ -35,6 +36,12 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
             binder: null,
             types: new[] { typeof(Fixture), typeof(ItemInstance) },
             modifiers: null));
+
+    // Use Meitou's own walk spot calculation. Walking to Fixture.Position can
+    // end inside a storage's collision or outside the room containing it.
+    private static readonly Lazy<MethodInfo?> StoreSpotMethod = new(() =>
+        typeof(TownDutySystem).GetMethods(BindingFlags.Static | BindingFlags.NonPublic)
+            .FirstOrDefault(method => method.Name == "StoreSpot" && method.GetParameters().Length == 4));
 
     public GuardLootDepositSystem(ModContext context) => _context = context;
 
@@ -145,9 +152,17 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
             }
 
             var currentPosition = world.Characters.Next[guardSlot].Position;
-            var destination = world.Fixtures.PositionMarker(fixture.Id, currentPosition) ?? fixture.Position;
+            var destination = FindStoreSpot(world, fixture.Id, currentPosition);
+            if (destination is null)
+            {
+                request.ExcludedContainers.Add(fixture.Id);
+                request.ContainerId = null;
+                request.WalkStarted = false;
+                request.RetryTicks = 1;
+                continue;
+            }
 
-            if (Vector3.DistanceSquared(currentPosition, destination) <= ArrivalRadius * ArrivalRadius)
+            if (Vector3.DistanceSquared(currentPosition, destination.Value) <= ArrivalRadius * ArrivalRadius)
             {
                 DepositAt(world, request, guardSlot, guard, inventory, fixture, items);
                 continue;
@@ -160,7 +175,7 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
             var result = TaskStart.Walk(
                 world,
                 guardSlot,
-                destination,
+                destination.Value,
                 (byte)SpeedMode.Free,
                 TaskType.MoveOnFreeWill,
                 TaskSource.Goal);
@@ -267,6 +282,23 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
         }
 
         return best;
+    }
+
+    private static Vector3? FindStoreSpot(World world, string fixtureId, Vector3 from)
+    {
+        var database = world.SystemOf<PopulationSystem>()?.Data.Db;
+        var method = StoreSpotMethod.Value;
+        if (database is null || method is null)
+            return null;
+
+        try
+        {
+            return (Vector3?)method.Invoke(null, new object[] { world, database, fixtureId, from });
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private void DepositAt(
