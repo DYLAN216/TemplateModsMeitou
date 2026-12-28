@@ -80,3 +80,11 @@ The current nearest-container choice inside the cage's building is still a heuri
 - `PrisonerRestorationSystem.HeldStateChanged` is read-only: it queues the escaping `CharacterId`. The serial `Inputs` phase resolves its existing `LastingId` and changes each matching confiscated `ItemInstance` tag from the bare owner hex value to `escaped:<owner-hex>`.
 - The escaped marker is stored on the item, not in transient system memory. Restoration ignores it, including after the sentence/bounty later expires or the system is recreated after save/load.
 - The implementation currently marks items found in loaded fixture containers, which is the same source inventory set scanned by the existing restoration system. In-game tests must verify the escape event and persistence behavior on the target Meitou build.
+
+
+## Review follow-up: shackles, logging and package contents
+
+- Prisoner shackles are identified with Meitou's public `LockSystem.IsShackles(ItemInstance)` helper. The engine implementation checks the item's lock state, so the result does not depend on translated display text and also covers the alternate Hive shackle record.
+- Removed the periodic `Player poll` heartbeat and informational `CaptureDebug` messages from capture observation and processing. Error-level diagnostics remain, with a stable `[Capture]` prefix.
+- The beta package workflow publishes only `BeterImprisoned.dll`, `BeterImprisoned.mod`, `meitou.json`, and optional PDB files; all other publish outputs are deleted before the ZIP is created. The release workflow delegates packaging to GutenStructure and must be checked separately against the resulting release artifact.
+- The full-container restoration scan is intentionally unchanged in this patch; performance optimization is deferred to a separate task as requested.
