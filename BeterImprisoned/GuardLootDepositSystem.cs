@@ -7,6 +7,7 @@ using Meitou.Simulation.Kidnap;
 using Meitou.Simulation.Locks;
 using Meitou.Simulation.Movement;
 using Meitou.Simulation.Population;
+using System.Globalization;
 using System.Numerics;
 using System.Reflection;
 
@@ -24,6 +25,8 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
     private const float ArrivalRadius = 20f;
     private const int RetryDelayTicks = 30;
     private const int RecoveryScanIntervalTicks = 60;
+    private const string EscapedTagPrefix = "escaped:";
+    private const string BailedTagPrefix = "bailed:";
 
     private readonly ModContext _context;
     private readonly List<DepositRequest> _pending = [];
@@ -48,14 +51,33 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
 
     public void HeldStateChanged(World world, in HeldStateChange change)
     {
-        // The observer fires when the captive enters the cage, after the guard
-        // has completed the carry-and-put-down part of the arrest.
-        if (change.Before == HeldState.Imprisoned ||
-            change.After != HeldState.Imprisoned ||
-            change.By.IsNone)
+        // The observer fires after the guard has let go of the captive and the
+        // prisoner has entered the cage.
+        if (change.After == HeldState.Imprisoned && change.Before != HeldState.Imprisoned)
+        {
+            foreach (var request in _pending.Where(request => request.Prisoner == change.Character))
+                request.Escaped = false;
+
+            AddRequest(change.Character, change.By);
+            return;
+        }
+
+        if (change.Before != HeldState.Imprisoned || change.After != HeldState.None)
             return;
 
-        AddRequest(change.Character, change.By);
+        if (change.Cause == HeldCause.Bailed)
+        {
+            foreach (var request in _pending.Where(request => request.Prisoner == change.Character))
+            {
+                request.Bailed = true;
+                request.Escaped = false;
+            }
+        }
+        else if (change.Cause == HeldCause.GotOut)
+        {
+            foreach (var request in _pending.Where(request => request.Prisoner == change.Character))
+                request.Escaped = true;
+        }
     }
 
     public void SlowWorld(World world)
@@ -76,18 +98,36 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
 
             var guardId = characters.IdOf(slot);
             var guard = characters.Cold(slot);
-            if (guard?.Inventory is not { } inventory)
+            if (guard is not { IsPlayer: false, Inventory: { } inventory })
                 continue;
 
             foreach (var item in inventory.Items)
             {
-                var prisonerId = item.Owner;
-                if (prisonerId.IsNone ||
-                    !characters.TryResolveNext(prisonerId, out var prisonerSlot) ||
-                    characters.Cold(prisonerSlot) is not { IsImprisoned: true })
+                var tag = item.TagOf(_context.Id);
+                if (string.IsNullOrWhiteSpace(tag))
                     continue;
 
-                AddRequest(prisonerId, guardId);
+                var bailed = tag.StartsWith(BailedTagPrefix, StringComparison.Ordinal);
+                var escaped = tag.StartsWith(EscapedTagPrefix, StringComparison.Ordinal);
+                var ownerTag = bailed ? tag[BailedTagPrefix.Length..]
+                    : escaped ? tag[EscapedTagPrefix.Length..]
+                    : tag;
+
+                if (!ulong.TryParse(ownerTag, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var value))
+                    continue;
+
+                var prisonerId = world.LastingIds.Find(new LastingId(value));
+                if (prisonerId.IsNone)
+                    prisonerId = item.Owner;
+                if (prisonerId.IsNone)
+                    continue;
+
+                var request = AddRequest(prisonerId, guardId);
+                if (request is not null)
+                {
+                    request.Bailed |= bailed;
+                    request.Escaped |= escaped;
+                }
             }
         }
     }
@@ -105,28 +145,44 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
                 continue;
             }
 
-            if (guard.InCombat || guard.Medical is { Incapacitated: true })
-                continue;
-
-            var items = inventory.Items
-                .Where(item => item.Owner == request.Prisoner &&
-                    !item.LockedOn &&
-                    item.Contents is null &&
-                    item.Section == "main")
-                .ToArray();
-
-            if (items.Length == 0)
+            if (guard.IsPlayer)
             {
+                if (request.WalkStarted)
+                    TaskStart.Stand(world.Characters, guardSlot);
                 _pending.RemoveAt(index);
                 continue;
             }
 
-            // Match the mod's existing durable prisoner tag so the regular
-            // restoration system can return these natively stripped weapons
-            // after bail or sentence completion.
+            // Preserve the restoration state even if bail or escape happens
+            // while the guard is still walking to storage.
             var prisonerTag = world.LastingIds.GetOrGive(request.Prisoner).ToString();
+            var durableTag = request.Bailed ? BailedTagPrefix + prisonerTag
+                : request.Escaped ? EscapedTagPrefix + prisonerTag
+                : prisonerTag;
+
+            var items = inventory.Items
+                .Where(item => !item.LockedOn &&
+                    item.Contents is null &&
+                    item.Section == "main" &&
+                    IsPrisonerItem(item, request.Prisoner, prisonerTag))
+                .ToArray();
+
+            if (items.Length == 0)
+            {
+                if (request.WalkStarted)
+                    TaskStart.Stand(world.Characters, guardSlot);
+                _pending.RemoveAt(index);
+                continue;
+            }
+
             foreach (var item in items)
-                item.SetTag(_context.Id, prisonerTag);
+            {
+                if (item.TagOf(_context.Id) != durableTag)
+                    item.SetTag(_context.Id, durableTag);
+            }
+
+            if (guard.InCombat || guard.Medical is { Incapacitated: true })
+                continue;
 
             if (request.RetryTicks > 0)
             {
@@ -148,7 +204,16 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
 
             if (fixture is null)
             {
-                request.RetryTicks = RetryDelayTicks;
+                if (request.ExcludedContainers.Count > 0)
+                {
+                    request.ExcludedContainers.Clear();
+                    request.RetryTicks = RetryDelayTicks * 4;
+                }
+                else
+                {
+                    request.RetryTicks = RetryDelayTicks;
+                }
+
                 continue;
             }
 
@@ -169,9 +234,19 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
                 continue;
             }
 
-            if (request.WalkStarted &&
-                world.Characters.Next[guardSlot].Task == (byte)CharacterTask.GoTo)
+            if (request.WalkStarted)
+            {
+                if (world.Characters.Next[guardSlot].Task == (byte)CharacterTask.GoTo &&
+                    guard.Running is { Row: TaskType.MoveOnFreeWill, Source: TaskSource.Goal })
+                    continue;
+
+                // The previous walk ended without reaching the storage.
+                request.ExcludedContainers.Add(fixture.Id);
+                request.ContainerId = null;
+                request.WalkStarted = false;
+                request.RetryTicks = 1;
                 continue;
+            }
 
             var result = TaskStart.Walk(
                 world,
@@ -201,15 +276,33 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
         }
     }
 
-    private void AddRequest(CharacterId prisoner, CharacterId guard)
+    private DepositRequest? AddRequest(CharacterId prisoner, CharacterId guard)
     {
         if (prisoner.IsNone || guard.IsNone)
-            return;
+            return null;
 
-        if (_pending.Any(request => request.Prisoner == prisoner && request.Guard == guard))
-            return;
+        var existing = _pending.FirstOrDefault(request =>
+            request.Prisoner == prisoner && request.Guard == guard);
+        if (existing is not null)
+            return existing;
 
-        _pending.Add(new DepositRequest(prisoner, guard));
+        var created = new DepositRequest(prisoner, guard);
+        _pending.Add(created);
+        return created;
+    }
+
+    private bool IsPrisonerItem(ItemInstance item, CharacterId prisoner, string prisonerTag)
+    {
+        if (item.Owner == prisoner)
+            return true;
+
+        var tag = item.TagOf(_context.Id);
+        if (tag.StartsWith(BailedTagPrefix, StringComparison.Ordinal))
+            tag = tag[BailedTagPrefix.Length..];
+        else if (tag.StartsWith(EscapedTagPrefix, StringComparison.Ordinal))
+            tag = tag[EscapedTagPrefix.Length..];
+
+        return tag == prisonerTag;
     }
 
     private Fixture? FindNearestStorage(
@@ -332,6 +425,7 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
 
         var guardId = world.Characters.IdOf(guardSlot);
         var deposited = 0;
+        TaskStart.Stand(world.Characters, guardSlot);
 
         foreach (var item in items)
         {
@@ -397,6 +491,8 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
         public string? ContainerId { get; set; }
         public bool WalkStarted { get; set; }
         public int RetryTicks { get; set; }
+        public bool Bailed { get; set; }
+        public bool Escaped { get; set; }
         public HashSet<string> ExcludedContainers { get; } = [];
     }
 }
