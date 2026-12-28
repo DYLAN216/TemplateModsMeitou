@@ -405,6 +405,7 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
         Fixture fixture,
         IReadOnlyList<ItemInstance> items)
     {
+        TaskStart.Stand(world.Characters, guardSlot);
         var storage = fixture.Contents;
         if (storage is null)
         {
@@ -424,13 +425,13 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
         }
 
         var guardId = world.Characters.IdOf(guardSlot);
+        var prisonerTag = world.LastingIds.GetOrGive(request.Prisoner).ToString();
         var deposited = 0;
-        TaskStart.Stand(world.Characters, guardSlot);
 
         foreach (var item in items)
         {
             if (!inventory.Items.Contains(item) ||
-                item.Owner != request.Prisoner ||
+                !IsPrisonerItem(item, request.Prisoner, prisonerTag) ||
                 fixture.Lock is { EffectivelyLocked: true } ||
                 !world.Fixtures.CanUse(world, guard, fixture) ||
                 world.StorageRank(guardId, fixture.Id, StorageUse.Put, item.Record) == StoragePriority.Forbidden)
@@ -462,10 +463,10 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
         }
 
         var remaining = inventory.Items.Any(item =>
-            item.Owner == request.Prisoner &&
             !item.LockedOn &&
             item.Contents is null &&
-            item.Section == "main");
+            item.Section == "main" &&
+            IsPrisonerItem(item, request.Prisoner, prisonerTag));
 
         if (!remaining)
         {
