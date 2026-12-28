@@ -4,7 +4,8 @@
     "lines": [
       "Identify prisoner shackles through Meitou's lock-state API instead of localized item names.",
       "Remove repetitive capture polling and informational debug logs while preserving actionable error diagnostics.",
-      "Keep the workshop package limited to the mod assembly, manifest, and required data file."
+      "Keep the workshop package limited to the mod assembly, manifest, and required data file.",
+      "Restore confiscated belongings immediately after paying bail, without requiring the prison sentence to have elapsed."
     ]
   },
   {
