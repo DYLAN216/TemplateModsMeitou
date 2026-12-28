@@ -20,6 +20,8 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
     private readonly ModContext _context;
     private readonly PopulationData _population;
     private readonly string _modId;
+    private readonly HashSet<CharacterId> _pendingPrisonEscapes = [];
+    private const string EscapedTagPrefix = "escaped:";
 
     public PrisonerRestorationSystem(ModContext context, PopulationData population)
     {
@@ -32,6 +34,15 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
     {
         if (change.Before != HeldState.Imprisoned || change.After != HeldState.None)
             return;
+
+        // GotOut is Meitou's explicit self-escape cause. Queue only the character
+        // identity here; persistent item tags are changed later in the serial Inputs phase.
+        if (change.Cause == HeldCause.GotOut)
+        {
+            _pendingPrisonEscapes.Add(change.Character);
+            _context.Log($"[Restoration] Prison escape detected for {change.Character}; confiscated items will remain forfeited.");
+            return;
+        }
 
         if (change.Cause is not (HeldCause.Released or HeldCause.Bailed))
             return;
@@ -70,6 +81,18 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
     /// </summary>
     public void Inputs(World world, IReadOnlyList<SimCommand> commands)
     {
+        // Convert the ordinary owner tag into a durable forfeiture marker before
+        // evaluating sentence completion. ItemInstance tags survive save/load.
+        var escapedOwnerTags = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var escapedCharacter in _pendingPrisonEscapes)
+        {
+            if (!world.Characters.IsAlive(escapedCharacter))
+                continue;
+
+            escapedOwnerTags.Add(world.LastingIds.GetOrGive(escapedCharacter).ToString());
+        }
+        _pendingPrisonEscapes.Clear();
+
         var taggedByOwner = new Dictionary<string, List<(Inventory Source, ItemInstance Item)>>();
 
         foreach (var fixture in world.Fixtures.All)
@@ -82,6 +105,16 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
                 var ownerTag = item.TagOf(_modId);
                 if (string.IsNullOrWhiteSpace(ownerTag))
                     continue;
+
+                // Already escaped items are permanently excluded from restoration.
+                if (ownerTag.StartsWith(EscapedTagPrefix, StringComparison.Ordinal))
+                    continue;
+
+                if (escapedOwnerTags.Contains(ownerTag))
+                {
+                    item.SetTag(_modId, EscapedTagPrefix + ownerTag);
+                    continue;
+                }
 
                 if (!taggedByOwner.TryGetValue(ownerTag, out var items))
                     taggedByOwner.Add(ownerTag, items = []);
