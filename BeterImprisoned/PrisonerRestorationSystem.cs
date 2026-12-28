@@ -21,6 +21,7 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
     private readonly PopulationData _population;
     private readonly string _modId;
     private readonly HashSet<CharacterId> _pendingPrisonEscapes = [];
+    private readonly HashSet<CharacterId> _pendingPrisonRecaptures = [];
     private readonly HashSet<CharacterId> _pendingBailRestorations = [];
     private const string EscapedTagPrefix = "escaped:";
     private const string BailedTagPrefix = "bailed:";
@@ -34,6 +35,16 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
 
     public void HeldStateChanged(World world, in HeldStateChange change)
     {
+        // A new transition into imprisonment reactivates confiscated items from
+        // earlier escapes. Queue the identity here and rewrite durable item tags
+        // later in the serial Inputs phase.
+        if (change.After == HeldState.Imprisoned && change.Before != HeldState.Imprisoned)
+        {
+            _pendingPrisonRecaptures.Add(change.Character);
+            _context.Log($"[Restoration] Prison recapture detected for {change.Character}; previously escaped items are eligible after the new sentence.");
+            return;
+        }
+
         if (change.Before != HeldState.Imprisoned || change.After != HeldState.None)
             return;
 
@@ -108,6 +119,19 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
         }
         _pendingPrisonEscapes.Clear();
 
+        // A recapture reverses the forfeiture state for that character's stored
+        // items. The ordinary owner tag is restored, but the sentence predicate
+        // below still prevents delivery until the new sentence is served.
+        var recapturedOwnerTags = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var recapturedCharacter in _pendingPrisonRecaptures)
+        {
+            if (!world.Characters.IsAlive(recapturedCharacter))
+                continue;
+
+            recapturedOwnerTags.Add(world.LastingIds.GetOrGive(recapturedCharacter).ToString());
+        }
+        _pendingPrisonRecaptures.Clear();
+
         var bailedOwnerTags = new HashSet<string>(StringComparer.Ordinal);
         foreach (var bailedCharacter in _pendingBailRestorations)
         {
@@ -131,9 +155,18 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
                 if (string.IsNullOrWhiteSpace(ownerTag))
                     continue;
 
-                // Already escaped items are permanently excluded from restoration.
+                // Escaped items stay excluded until the same character is
+                // captured again. Recapture removes only the escape prefix;
+                // restoration still waits for the new sentence to be served.
                 if (ownerTag.StartsWith(EscapedTagPrefix, StringComparison.Ordinal))
-                    continue;
+                {
+                    var escapedOwnerTag = ownerTag[EscapedTagPrefix.Length..];
+                    if (!recapturedOwnerTags.Contains(escapedOwnerTag))
+                        continue;
+
+                    ownerTag = escapedOwnerTag;
+                    item.SetTag(_modId, ownerTag);
+                }
 
                 if (ownerTag.StartsWith(BailedTagPrefix, StringComparison.Ordinal))
                 {
