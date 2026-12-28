@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.1.3",
+    "lines": [
+      "Restore previously confiscated belongings after a prisoner escapes, is recaptured, and serves the new sentence.",
+      "Keep escaped items stored and ineligible for restoration only until a subsequent recapture."
+    ]
+  },
+  {
     "version": "0.1.2",
     "lines": [
       "Identify prisoner shackles through Meitou's lock-state API instead of localized item names.",
