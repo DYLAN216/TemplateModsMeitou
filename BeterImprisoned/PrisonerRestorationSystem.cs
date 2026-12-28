@@ -83,7 +83,10 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
         }
         else if (crime.EndReason == CrimeEndReason.Bailed)
         {
-            _context.Log($"[Restoration] Meitou confirmed bail for {crime.Culprit}.");
+            // The crime event is a second signal for bail. HashSet deduplicates
+            // it with HeldCause.Bailed if both observer callbacks are delivered.
+            _pendingBailRestorations.Add(crime.Culprit);
+            _context.Log($"[Restoration] Meitou confirmed bail for {crime.Culprit}; restoration queued.");
         }
     }
 
