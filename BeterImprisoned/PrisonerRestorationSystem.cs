@@ -23,6 +23,8 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
     private readonly HashSet<CharacterId> _pendingPrisonEscapes = [];
     private readonly HashSet<CharacterId> _pendingPrisonRecaptures = [];
     private readonly HashSet<CharacterId> _pendingBailRestorations = [];
+    private const int RestorationScanIntervalTicks = 30;
+    private int _ticksSinceRestorationScan;
     private const string EscapedTagPrefix = "escaped:";
     private const string BailedTagPrefix = "bailed:";
 
@@ -107,6 +109,16 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
     /// </summary>
     public void Inputs(World world, IReadOnlyList<SimCommand> commands)
     {
+        // Durable item tags recover after save/load, but a full fixture/container
+        // walk every simulation tick is unnecessary. Process observer signals
+        // immediately; otherwise run a periodic recovery and retry scan.
+        var hasPendingEvents = _pendingPrisonEscapes.Count > 0
+            || _pendingPrisonRecaptures.Count > 0
+            || _pendingBailRestorations.Count > 0;
+        if (!hasPendingEvents && ++_ticksSinceRestorationScan < RestorationScanIntervalTicks)
+            return;
+
+        _ticksSinceRestorationScan = 0;
         // Convert the ordinary owner tag into a durable forfeiture marker before
         // evaluating sentence completion. ItemInstance tags survive save/load.
         var escapedOwnerTags = new HashSet<string>(StringComparer.Ordinal);
