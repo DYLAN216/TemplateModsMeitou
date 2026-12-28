@@ -69,7 +69,7 @@ jobs:
           cp BeterImprisoned/meitou.json "$out/meitou.json"
 
           if [ ! -f "$out/BeterImprisoned.mod" ]; then
-            { printf '\\x11\\0\\0\\0\\x14\\0\\0\\0\\x01\\0\\0\\0'; head -c 24 /dev/zero; } > "$out/BeterImprisoned.mod"
+            { printf '\x11\0\0\0\x14\0\0\0\x01\0\0\0'; head -c 24 /dev/zero; } > "$out/BeterImprisoned.mod"
           fi
           test -f "$out/BeterImprisoned.dll"
           test -f "$out/meitou.json"
