@@ -21,7 +21,9 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
     private readonly PopulationData _population;
     private readonly string _modId;
     private readonly HashSet<CharacterId> _pendingPrisonEscapes = [];
+    private readonly HashSet<CharacterId> _pendingBailRestorations = [];
     private const string EscapedTagPrefix = "escaped:";
+    private const string BailedTagPrefix = "bailed:";
 
     public PrisonerRestorationSystem(ModContext context, PopulationData population)
     {
@@ -44,7 +46,17 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
             return;
         }
 
-        if (change.Cause is not (HeldCause.Released or HeldCause.Bailed))
+        if (change.Cause == HeldCause.Bailed)
+        {
+            // Bail is a legitimate restoration path even though the sentence
+            // has not elapsed. Persist that eligibility on the confiscated items
+            // during the next serial Inputs phase.
+            _pendingBailRestorations.Add(change.Character);
+            _context.Log($"[Restoration] Bail detected for {change.Character}; confiscated items will be returned.");
+            return;
+        }
+
+        if (change.Cause != HeldCause.Released)
             return;
 
         if (!world.Characters.IsAlive(change.Character))
@@ -93,6 +105,16 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
         }
         _pendingPrisonEscapes.Clear();
 
+        var bailedOwnerTags = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var bailedCharacter in _pendingBailRestorations)
+        {
+            if (!world.Characters.IsAlive(bailedCharacter))
+                continue;
+
+            bailedOwnerTags.Add(world.LastingIds.GetOrGive(bailedCharacter).ToString());
+        }
+        _pendingBailRestorations.Clear();
+
         var taggedByOwner = new Dictionary<string, List<(Inventory Source, ItemInstance Item)>>();
 
         foreach (var fixture in world.Fixtures.All)
@@ -110,10 +132,21 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
                 if (ownerTag.StartsWith(EscapedTagPrefix, StringComparison.Ordinal))
                     continue;
 
-                if (escapedOwnerTags.Contains(ownerTag))
+                if (ownerTag.StartsWith(BailedTagPrefix, StringComparison.Ordinal))
+                {
+                    ownerTag = ownerTag[BailedTagPrefix.Length..];
+                    bailedOwnerTags.Add(ownerTag);
+                }
+                else if (escapedOwnerTags.Contains(ownerTag))
                 {
                     item.SetTag(_modId, EscapedTagPrefix + ownerTag);
                     continue;
+                }
+                else if (bailedOwnerTags.Contains(ownerTag))
+                {
+                    // Persist bail eligibility on the item so it survives a
+                    // save/load before the character's inventory has room.
+                    item.SetTag(_modId, BailedTagPrefix + ownerTag);
                 }
 
                 if (!taggedByOwner.TryGetValue(ownerTag, out var items))
@@ -144,7 +177,8 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
             // This is Meitou's own sentence predicate. It excludes kidnapped
             // characters and slaves and uses SentenceStart + SentenceLength
             // against the world's game-hour clock.
-            if (!FixtureRegistry.SentenceServed(captive, world.GameHours))
+            if (!bailedOwnerTags.Contains(ownerTag)
+                && !FixtureRegistry.SentenceServed(captive, world.GameHours))
                 continue;
 
             var restored = 0;
@@ -282,7 +316,9 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
     {
         foreach (var item in inventory.All().ToArray())
         {
-            if (string.Equals(item.TagOf(_modId), ownerTag, StringComparison.Ordinal))
+            var tag = item.TagOf(_modId);
+            if (string.Equals(tag, ownerTag, StringComparison.Ordinal)
+                || string.Equals(tag, BailedTagPrefix + ownerTag, StringComparison.Ordinal))
                 item.SetTag(_modId, string.Empty);
         }
     }
