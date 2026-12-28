@@ -267,6 +267,8 @@ internal sealed class GuardLootDepositSystem : ITickSystem, IHeldStateObserver
 
     private DepositRequest? AddRequest(CharacterId prisoner, CharacterId guard)
     {
+        // A prisoner can carry their own tagged gear after release; only a
+        // different NPC carrier should receive a deposit task.
         if (prisoner.IsNone || guard.IsNone || prisoner == guard)
             return null;
 
