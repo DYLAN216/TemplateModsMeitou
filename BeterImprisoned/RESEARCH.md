@@ -71,3 +71,12 @@ The current nearest-container choice inside the cage's building is still a heuri
 - Supported Meitou versions start at v0.43.0 (`gameVersion: >=0.43.0`). The compatibility floor check must validate the oldest released version admitted by that range; versions before v0.43.0 are intentionally out of scope.
 - Build and RefCheck must pass before the new DLL is treated as installable.
 - In-game verification remains required for capture variants, destination selection, voluntary cage entry, release, escape, recapture and full destinations.
+
+
+## Prison escape and restoration
+
+- The Meitou engine `HeldCause.GotOut` means a character left an unlocked cage by itself; when the cage belongs to another faction, this is the prison-escape path.
+- `HeldCause.Released` and `HeldCause.Bailed` remain legitimate release causes and are not treated as forfeiture.
+- `PrisonerRestorationSystem.HeldStateChanged` is read-only: it queues the escaping `CharacterId`. The serial `Inputs` phase resolves its existing `LastingId` and changes each matching confiscated `ItemInstance` tag from the bare owner hex value to `escaped:<owner-hex>`.
+- The escaped marker is stored on the item, not in transient system memory. Restoration ignores it, including after the sentence/bounty later expires or the system is recreated after save/load.
+- The implementation currently marks items found in loaded fixture containers, which is the same source inventory set scanned by the existing restoration system. In-game tests must verify the escape event and persistence behavior on the target Meitou build.
