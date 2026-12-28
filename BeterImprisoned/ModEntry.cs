@@ -391,7 +391,10 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
     }
 
 
-    private static bool TryRefreshCharacterEquipment(PopulationData population, object captive, out string detail)
+    // Resolve Meitou's refresh entry point once instead of scanning loaded assemblies on every refresh.
+    private static readonly Lazy<MethodInfo?> CharacterRefreshMethod = new(ResolveCharacterRefreshMethod);
+
+    private static MethodInfo? ResolveCharacterRefreshMethod()
     {
         const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
         foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
@@ -403,60 +406,87 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
 
             foreach (var type in types.Where(t => t.Name == "CharacterRefresh"))
             {
-                foreach (var method in type.GetMethods(flags).Where(m => m.Name == "Refresh"))
+                var method = type.GetMethods(flags).FirstOrDefault(m =>
                 {
-                    var parameters = method.GetParameters();
-                    if (parameters.Length != 3) continue;
-
-                    var args = new object?[3];
-                    var usedPopulation = false;
-                    var usedCaptive = false;
-                    var usedKind = false;
-                    var compatible = true;
-
-                    for (var i = 0; i < parameters.Length; i++)
-                    {
-                        var parameterType = parameters[i].ParameterType;
-                        if (!usedPopulation && parameterType.IsInstanceOfType(population))
-                        {
-                            args[i] = population;
-                            usedPopulation = true;
-                        }
-                        else if (!usedCaptive && parameterType.IsInstanceOfType(captive))
-                        {
-                            args[i] = captive;
-                            usedCaptive = true;
-                        }
-                        else if (!usedKind && parameterType.IsEnum)
-                        {
-                            try
-                            {
-                                args[i] = Enum.Parse(parameterType, "Equipment", ignoreCase: true);
-                                usedKind = true;
-                            }
-                            catch { compatible = false; break; }
-                        }
-                        else { compatible = false; break; }
-                    }
-
-                    if (!compatible || !usedPopulation || !usedCaptive || !usedKind) continue;
-                    try
-                    {
-                        method.Invoke(null, args);
-                        detail = $"{type.FullName}.{method.Name}";
-                        return true;
-                    }
-                    catch (Exception ex)
-                    {
-                        detail = $"{type.FullName}.{method.Name} threw {ex.GetBaseException().GetType().Name}: {ex.GetBaseException().Message}";
-                        return false;
-                    }
-                }
+                    if (m.Name != "Refresh") return false;
+                    var parameters = m.GetParameters();
+                    return parameters.Length == 3
+                        && parameters.Any(p => p.ParameterType == typeof(PopulationData))
+                        && parameters.Any(p => p.ParameterType.IsAssignableFrom(typeof(CharacterCold)))
+                        && parameters.Any(p => p.ParameterType.IsEnum);
+                });
+                if (method is not null) return method;
             }
         }
 
-        detail = "No compatible static CharacterRefresh.Refresh overload found in loaded Meitou assemblies.";
-        return false;
+        return null;
+    }
+
+    private static bool TryRefreshCharacterEquipment(PopulationData population, CharacterCold captive, out string detail)
+    {
+        var method = CharacterRefreshMethod.Value;
+        if (method is null)
+        {
+            detail = "No compatible static CharacterRefresh.Refresh overload found in loaded Meitou assemblies.";
+            return false;
+        }
+
+        var parameters = method.GetParameters();
+        var args = new object?[parameters.Length];
+        var usedPopulation = false;
+        var usedCaptive = false;
+        var usedKind = false;
+
+        for (var i = 0; i < parameters.Length; i++)
+        {
+            var parameterType = parameters[i].ParameterType;
+            if (!usedPopulation && parameterType.IsInstanceOfType(population))
+            {
+                args[i] = population;
+                usedPopulation = true;
+            }
+            else if (!usedCaptive && parameterType.IsInstanceOfType(captive))
+            {
+                args[i] = captive;
+                usedCaptive = true;
+            }
+            else if (!usedKind && parameterType.IsEnum)
+            {
+                try
+                {
+                    args[i] = Enum.Parse(parameterType, "Equipment", ignoreCase: true);
+                    usedKind = true;
+                }
+                catch (Exception ex)
+                {
+                    detail = $"Could not resolve Equipment refresh kind: {ex.GetBaseException().Message}";
+                    return false;
+                }
+            }
+            else
+            {
+                detail = $"Cached CharacterRefresh.Refresh overload has an unsupported parameter: {parameterType.FullName}.";
+                return false;
+            }
+        }
+
+        if (!usedPopulation || !usedCaptive || !usedKind)
+        {
+            detail = "Cached CharacterRefresh.Refresh overload no longer matches the expected parameters.";
+            return false;
+        }
+
+        try
+        {
+            method.Invoke(null, args);
+            detail = $"{method.DeclaringType?.FullName}.{method.Name}";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            detail = $"{method.DeclaringType?.FullName}.{method.Name} threw {ex.GetBaseException().GetType().Name}: {ex.GetBaseException().Message}";
+            return false;
+        }
     }
 
     private void RetryOrFinish(CaptureRequest request, string reason)
@@ -1027,6 +1057,8 @@ internal sealed class PostCaptureLootSystem : ITickSystem
     private const float ThreatRadius = 2600f;
     private const int RetryTicks = 90;
     private const int LootScanIntervalTicks = 15;
+    private static readonly Lazy<MethodInfo?> HostilityMethod = new(() =>
+        ResolveStaticMethod("SlaveShipping", "IsHostileTo", method => method.GetParameters().Length == 3));
 
     public PostCaptureLootSystem(ModContext context, PopulationData population)
     {
@@ -1157,14 +1189,8 @@ internal sealed class PostCaptureLootSystem : ITickSystem
 
         try
         {
-            // Meitou 0.51 exposes this relation helper internally on SlaveShipping.
-            // It reads the active PopulationData faction relations rather than
-            // treating every different faction as an enemy.
-            var helperType = AppDomain.CurrentDomain.GetAssemblies()
-                .SelectMany(SafeTypes)
-                .FirstOrDefault(t => t.Name == "SlaveShipping");
-            var helper = helperType?.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
-                .FirstOrDefault(m => m.Name == "IsHostileTo" && m.GetParameters().Length == 3);
+            // Resolve Meitou's faction relation helper once; keep querying live relations for current diplomacy.
+            var helper = HostilityMethod.Value;
             if (helper is null)
                 return false;
 
@@ -1222,24 +1248,23 @@ internal sealed class PostCaptureLootSystem : ITickSystem
         return false;
     }
 
+    private static readonly Lazy<MethodInfo?> NativePickupMethod = new(() =>
+        ResolveStaticMethod("LootGoals", "StartPickUp", method =>
+        {
+            var p = method.GetParameters();
+            return p.Length == 4
+                && p[0].ParameterType == typeof(World)
+                && p[1].ParameterType == typeof(int)
+                && p[2].ParameterType == typeof(int)
+                && p[3].ParameterType == typeof(Vector3);
+        }));
+
     private static bool TryStartNativePickup(World world, int characterSlot, int groundItemId, Vector3 at)
     {
         try
         {
-            var type = AppDomain.CurrentDomain.GetAssemblies()
-                .SelectMany(SafeTypes)
-                .FirstOrDefault(t => t.Name == "LootGoals");
-            if (type is null) return false;
-
-            var method = type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
-                .FirstOrDefault(m => m.Name == "StartPickUp" && m.GetParameters().Length == 4);
+            var method = NativePickupMethod.Value;
             if (method is null) return false;
-
-            var p = method.GetParameters();
-            if (p[0].ParameterType != typeof(World) || p[1].ParameterType != typeof(int)
-                || p[2].ParameterType != typeof(int) || p[3].ParameterType != typeof(Vector3))
-                return false;
-
             var result = method.Invoke(null, new object[] { world, characterSlot, groundItemId, at });
             return result is bool accepted && accepted;
         }
@@ -1249,11 +1274,22 @@ internal sealed class PostCaptureLootSystem : ITickSystem
         }
     }
 
-    private static IEnumerable<Type> SafeTypes(Assembly assembly)
+    private static MethodInfo? ResolveStaticMethod(string typeName, string methodName, Func<MethodInfo, bool> signature)
     {
-        try { return assembly.GetTypes(); }
-        catch (ReflectionTypeLoadException ex) { return ex.Types.Where(t => t is not null).Cast<Type>(); }
-        catch { return Array.Empty<Type>(); }
+        const BindingFlags flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+        {
+            Type[] types;
+            try { types = assembly.GetTypes(); }
+            catch (ReflectionTypeLoadException ex) { types = ex.Types.Where(t => t is not null).Cast<Type>().ToArray(); }
+            catch { continue; }
+
+            var type = types.FirstOrDefault(t => t.Name == typeName);
+            var method = type?.GetMethods(flags).FirstOrDefault(m => m.Name == methodName && signature(m));
+            if (method is not null) return method;
+        }
+
+        return null;
     }
 
     private static object? ReadMember(object? instance, string name)
