@@ -27,6 +27,10 @@ public sealed class ModEntry : IMod
             "prisoner-item-restoration",
             build => new PrisonerRestorationSystem(context, build.Find<PopulationSystem>()!.Data),
             SystemAnchor.End);
+        context.AddSystem(
+            "guard-prisoner-loot-deposit",
+            _ => new GuardLootDepositSystem(context),
+            SystemAnchor.End);
     }
 }
 
