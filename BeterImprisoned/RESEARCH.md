@@ -105,3 +105,12 @@ The current nearest-container choice inside the cage's building is still a heuri
 - This does not immediately return items. The normal restoration gate still requires the character to be out of prison and `FixtureRegistry.SentenceServed` to confirm completion of the new sentence. Bail restoration remains an independent valid path.
 - If the character escapes again, the next `GotOut` transition marks the currently stored owner-tagged items as escaped again. Items remain durable in containers throughout the cycle.
 - Required in-game regression: capture and confiscate; escape; verify no return; get recaptured with an empty inventory; serve the new sentence; verify the original stored items return. Also recheck bail, ordinary sentence completion, and save/load while escaped and after recapture.
+
+
+## Performance pass: bounded polling intervals
+
+- Prison restoration no longer traverses every fixture and container on every simulation tick. Observer events for escape, recapture, and bail still trigger an immediate scan in the serial Inputs phase; otherwise the durable-tag recovery and inventory-space retry scan runs every 30 Inputs ticks.
+- Slave-state detection still polls all live character slots, but does so every 10 SlowWorld ticks instead of every tick. The state transition is persistent and is detected on the next poll; prison capture remains event-driven through IHeldStateObserver.
+- Opportunistic post-capture looting now scans ground items, nearby characters, and threat conditions every 15 Think ticks rather than every tick. Native pickup task execution remains owned by Meitou.
+- These are bounded polling reductions, not a full event-driven rewrite. They intentionally retain periodic recovery for save/load safety and delayed inventory retries. Validate capture-to-confiscation latency, recapture restoration, bail restoration, slave detection, and NPC looting in-game.
+- The 0.1.3 install artifact was 53,738 bytes compressed (109,730 bytes uncompressed across DLL, PDB, .mod, and manifest). It contains no bundled Meitou runtime dependencies. The PDB is optional debugging metadata and is retained; removing it would save little and reduce diagnostics. The large engine/runtime dependency set is already excluded by the package allowlist, so there is no meaningful dependency-weight reduction left to make without sacrificing useful symbols or functionality.
