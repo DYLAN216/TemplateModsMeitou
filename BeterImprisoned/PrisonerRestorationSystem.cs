@@ -252,7 +252,8 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
                     }
 
                     // If it cannot be fitted, keep it as a normal inventory item.
-                    item.SetTag(_modId, ownerTag);
+                    // The item is already untagged. Keep it that way while adding it so
+                    // Inventory.Add can merge it with ordinary stacks without a destination scan.
                     bool limbStored = false;
                     try
                     {
@@ -275,6 +276,7 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
                         // so the next pass can retry without losing the item.
                         try
                         {
+                            item.SetTag(_modId, ownerTag);
                             if (!source.Add(item, false))
                                 _context.LogError($"[Restoration] Could not roll back prosthetic '{item.Name}' to its source container.");
                         }
@@ -293,8 +295,15 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
                 // armour/clothing: their matching slot), then the main grid.
                 // Crucially, the item must still belong to 'source' when called.
                 var quantityBefore = item.Quantity;
+                var originalOwnerTag = item.TagOf(_modId);
                 int moved;
                 bool equipped = false;
+
+                // MoveInto splits stacks with ItemInstance.WithQuantity(), which copies
+                // Tags. Remove only this mod's tag before the transfer: moved units then
+                // arrive untagged and can merge with ordinary destination stacks.
+                // If any units remain in the source inventory, restore their durable tag.
+                item.SetTag(_modId, string.Empty);
                 try
                 {
                     moved = InventoryCommands.MoveInto(
@@ -307,12 +316,14 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
                         $"[Restoration] Transfer threw for '{item.Name}' -> {captive.Name}: {ex.GetBaseException().Message}");
                     moved = 0;
                 }
+                finally
+                {
+                    if (source.Items.Contains(item))
+                        item.SetTag(_modId, originalOwnerTag);
+                }
 
                 if (moved > 0)
                 {
-                    // MoveInto may split stacks. Clear this mod's mark from
-                    // transferred units only; any remainder stays tagged in chest.
-                    ClearOwnerTag(destination, ownerTag);
                     restored++;
                     equipmentChanged |= equipped;
                 }
@@ -357,17 +368,6 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
         {
             _context.LogError($"[Restoration] Could not refit prosthetic '{item.Name}': {ex.GetBaseException().Message}");
             return false;
-        }
-    }
-
-    private void ClearOwnerTag(Inventory inventory, string ownerTag)
-    {
-        foreach (var item in inventory.All().ToArray())
-        {
-            var tag = item.TagOf(_modId);
-            if (string.Equals(tag, ownerTag, StringComparison.Ordinal)
-                || string.Equals(tag, BailedTagPrefix + ownerTag, StringComparison.Ordinal))
-                item.SetTag(_modId, string.Empty);
         }
     }
 
