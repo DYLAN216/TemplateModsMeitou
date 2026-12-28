@@ -39,6 +39,8 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
     private readonly Dictionary<CharacterId, byte> _lastSlaveState = [];
     private readonly Dictionary<CharacterId, CharacterId> _lastSlaveOwner = [];
     private const float NearbyRecipientRadius = 1000f;
+    private const int SlaveStateScanIntervalTicks = 10;
+    private int _ticksUntilSlaveStateScan;
 
     public CaptureTransferSystem(ModContext context, PopulationData population, ModSettings settings)
     {
@@ -63,6 +65,12 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
 
     public void SlowWorld(World world)
     {
+        // Slave-state transitions persist long enough to be detected by this
+        // short polling interval. Avoid walking every character slot each tick.
+        if (++_ticksUntilSlaveStateScan < SlaveStateScanIntervalTicks)
+            return;
+
+        _ticksUntilSlaveStateScan = 0;
         var characters = world.Characters;
         for (var slot = 0; slot < characters.HighWater; slot++)
         {
@@ -1018,6 +1026,7 @@ internal sealed class PostCaptureLootSystem : ITickSystem
     private const float SiteRadius = 1800f;
     private const float ThreatRadius = 2600f;
     private const int RetryTicks = 90;
+    private const int LootScanIntervalTicks = 15;
 
     public PostCaptureLootSystem(ModContext context, PopulationData population)
     {
@@ -1041,6 +1050,8 @@ internal sealed class PostCaptureLootSystem : ITickSystem
     public void Think(World world, Partition partition)
     {
         _tick++;
+        if (_tick % LootScanIntervalTicks != 0)
+            return;
         LootSite[] sites;
         lock (SiteLock)
             sites = Sites.ToArray();
