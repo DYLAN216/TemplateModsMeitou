@@ -27,6 +27,10 @@ public sealed class ModEntry : IMod
             "prisoner-item-restoration",
             build => new PrisonerRestorationSystem(context, build.Find<PopulationSystem>()!.Data),
             SystemAnchor.End);
+        context.AddSystem(
+            "guard-prisoner-loot-deposit",
+            _ => new GuardLootDepositSystem(context),
+            SystemAnchor.End);
     }
 }
 
@@ -38,8 +42,9 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
     private readonly List<CaptureRequest> _pending = [];
     private readonly Dictionary<CharacterId, byte> _lastSlaveState = [];
     private readonly Dictionary<CharacterId, CharacterId> _lastSlaveOwner = [];
-    private int _slowWorldPasses;
     private const float NearbyRecipientRadius = 1000f;
+    private const int SlaveStateScanIntervalTicks = 10;
+    private int _ticksUntilSlaveStateScan;
 
     public CaptureTransferSystem(ModContext context, PopulationData population, ModSettings settings)
     {
@@ -50,11 +55,6 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
 
     public void HeldStateChanged(World world, in HeldStateChange change)
     {
-        // Log every actual held-state transition first. This tells us whether
-        // putting shackles on a character is represented by this observer in 0.51.
-        if (change.Before != change.After)
-            _context.Log($"[CaptureDebug] Held-state event: character={change.Character}, before={change.Before}, after={change.After}, by={change.By}, fixture={change.Fixture}");
-
         if (change.Before == HeldState.Imprisoned || change.After != HeldState.Imprisoned)
             return;
 
@@ -64,12 +64,17 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
         if (!change.By.IsNone && world.Characters.IsAlive(change.By))
             captorPosition = world.Characters.Previous[change.By.Slot].Position;
 
-        _context.Log($"[CaptureDebug] Prison capture queued: character={change.Character}, captor={change.By}, fixture={change.Fixture}, captorPosition={captorPosition}");
         _pending.Add(new CaptureRequest(change.Character, CaptureKind.Prison, change.Fixture, change.By, captorPosition));
     }
 
     public void SlowWorld(World world)
     {
+        // Slave-state transitions persist long enough to be detected by this
+        // short polling interval. Avoid walking every character slot each tick.
+        if (++_ticksUntilSlaveStateScan < SlaveStateScanIntervalTicks)
+            return;
+
+        _ticksUntilSlaveStateScan = 0;
         var characters = world.Characters;
         for (var slot = 0; slot < characters.HighWater; slot++)
         {
@@ -96,7 +101,6 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                     (currentState == 1 || !currentOwner.IsNone))
                 {
                     var inferredCaptor = currentOwner.IsNone ? FindCapturingCharacter(world, id) : currentOwner;
-                    _context.Log($"[CaptureDebug] Player character already captured when first observed: character={id}, name={cold.Name}, slaveState={currentState}, owner={currentOwner}, inferredCaptor={inferredCaptor}");
                     _pending.Add(new CaptureRequest(id, CaptureKind.Slavery, null, inferredCaptor));
                 }
                 continue;
@@ -112,7 +116,6 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                 var inferredCaptor = currentOwner.IsNone
                     ? FindCapturingCharacter(world, id)
                     : currentOwner;
-                _context.Log($"[CaptureDebug] Slavery transition: character={id}, name={cold.Name}, slaveState={previousState}->{currentState}, owner={previousOwner}->{currentOwner}, inferredCaptor={inferredCaptor}");
                 _pending.Add(new CaptureRequest(id, CaptureKind.Slavery, null, inferredCaptor));
             }
 
@@ -126,21 +129,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
             _lastSlaveOwner.Remove(stale);
         }
 
-        // A low-frequency heartbeat confirms that SlowWorld is running and
-        // exposes the player's live slave state/owner even when no transition fires.
-        _slowWorldPasses++;
-        if (_slowWorldPasses % 30 == 0)
-        {
-            for (var slot = 0; slot < characters.HighWater; slot++)
-            {
-                if (!characters.Previous[slot].Alive)
-                    continue;
 
-                var cold = characters.Cold(slot);
-                if (cold is not null && cold.Faction == _population.PlayerFaction)
-                    _context.Log($"[CaptureDebug] Player poll: name={cold.Name}, slaveState={cold.SlaveState}, owner={cold.SlaveOwnerCharacter}, hasInventory={cold.Inventory is not null}, hasBackpack={cold.Inventory?.Backpack is not null}");
-            }
-        }
     }
 
     public void Inputs(World world, IReadOnlyList<SimCommand> commands)
@@ -172,7 +161,6 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
             if (Meitou.Simulation.Factions.SquadRegistry.IsAnimal(captive))
                 continue;
 
-            _context.Log($"[CaptureDebug] Processing request: character={request.Character}, name={captive.Name}, kind={request.Kind}, captorOrOwner={request.FallbackCharacter}");
             if (request.Kind == CaptureKind.Prison && !_settings.ConfiscateInPrison) continue;
             if (request.Kind == CaptureKind.Slavery && !_settings.ConfiscateForSlaves) continue;
             if (_settings.OnlyPlayerCharacters && captive.Faction != _population.PlayerFaction) continue;
@@ -204,7 +192,6 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
 
             if (wornItems.Length == 0)
             {
-                _context.Log($"[CaptureDebug] Capture detected, but {captive.Name} has no confiscatable inventory items.");
                 continue;
             }
 
@@ -233,7 +220,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                 var isLimb = IsLimbItem(item);
                 if (isLimb && !TryDetachLimb(world, request.Character, item, request.FallbackCharacter, out item))
                 {
-                    _context.LogError($"[CaptureDebug] Could not detach prosthetic '{originalItem.Name}' from {captive.Name}; it was left untouched.");
+                    _context.LogError($"[Capture] Could not detach prosthetic '{originalItem.Name}' from {captive.Name}; it was left untouched.");
                     failed++;
                     continue;
                 }
@@ -296,7 +283,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                 {
                     backpackTransferFailed = true;
                     failed++;
-                    _context.LogError($"[CaptureDebug] No recipient could accept backpack '{item.Name}' from {captive.Name}; it was kept on the captive for retry.");
+                    _context.LogError($"[Capture] No recipient could accept backpack '{item.Name}' from {captive.Name}; it was kept on the captive for retry.");
                     continue;
                 }
 
@@ -361,7 +348,7 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                     if (!Meitou.Simulation.Bodies.LimbSurgery.Fit(world, _population, request.Character, prosthetic))
                     {
                         try { sourceInventory.Add(prosthetic, false); }
-                        catch { _context.LogError($"[CaptureDebug] Could not return prosthetic '{prosthetic.Name}' to {captive.Name}."); }
+                        catch { _context.LogError($"[Capture] Could not return prosthetic '{prosthetic.Name}' to {captive.Name}."); }
                     }
                     prisonTransferFailed = true;
                     failed++;
@@ -373,22 +360,22 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                 else
                 {
                     try { sourceInventory.Add(prosthetic, false); }
-                    catch { _context.LogError($"[CaptureDebug] Could not preserve detached prosthetic '{prosthetic.Name}' for {captive.Name}."); }
+                    catch { _context.LogError($"[Capture] Could not preserve detached prosthetic '{prosthetic.Name}' for {captive.Name}."); }
                     failed++;
                 }
             }
 
-            if (TryRefreshCharacterEquipment(_population, captive, out var refreshDetail))
-                _context.Log($"[CaptureDebug] Captive equipment refreshed: character={request.Character}, {refreshDetail}");
-            else
-                _context.LogError($"[CaptureDebug] Equipment moved, but captive refresh failed: {refreshDetail}");
+            if (!TryRefreshCharacterEquipment(_population, captive, out var refreshDetail))
+                _context.LogError($"[Capture] Equipment moved, but captive refresh failed: {refreshDetail}");
 
             if (request.Kind == CaptureKind.Slavery && dropped > 0 && !request.FallbackCharacter.IsNone)
                 PostCaptureLootSystem.RegisterLootSite(position, request.FallbackCharacter);
 
+            if (failed > 0 && !backpackTransferFailed && !prisonTransferFailed)
+                _context.LogError($"[Capture] {failed} item operation(s) failed while processing {captive.Name}; failed items were retained or rolled back where possible.");
+
             if (movedToCaptor + dropped > 0)
             {
-                _context.Log($"[CaptureDebug] Confiscation complete for {captive.Name}: transferred={movedToCaptor}, dropped={dropped}, failed={failed}.");
                 ShowConfiscationMessage(world, request.Character);
             }
 
@@ -397,7 +384,6 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
                 // Keep retrying until a recipient inventory accepts the backpack.
                 // Unlike ordinary equipment, a backpack must never be abandoned or dropped.
                 _pending.Add(request with { Attempts = request.Attempts + 1 });
-                _context.Log($"[CaptureDebug] Backpack transfer for {captive.Name} remains _pending; it will be retried.");
             }
             else if (prisonTransferFailed)
             {
@@ -409,7 +395,10 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
     }
 
 
-    private static bool TryRefreshCharacterEquipment(PopulationData population, object captive, out string detail)
+    // Resolve Meitou's refresh entry point once instead of scanning loaded assemblies on every refresh.
+    private static readonly Lazy<MethodInfo?> CharacterRefreshMethod = new(ResolveCharacterRefreshMethod);
+
+    private static MethodInfo? ResolveCharacterRefreshMethod()
     {
         const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
         foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
@@ -421,60 +410,87 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
 
             foreach (var type in types.Where(t => t.Name == "CharacterRefresh"))
             {
-                foreach (var method in type.GetMethods(flags).Where(m => m.Name == "Refresh"))
+                var method = type.GetMethods(flags).FirstOrDefault(m =>
                 {
-                    var parameters = method.GetParameters();
-                    if (parameters.Length != 3) continue;
-
-                    var args = new object?[3];
-                    var usedPopulation = false;
-                    var usedCaptive = false;
-                    var usedKind = false;
-                    var compatible = true;
-
-                    for (var i = 0; i < parameters.Length; i++)
-                    {
-                        var parameterType = parameters[i].ParameterType;
-                        if (!usedPopulation && parameterType.IsInstanceOfType(population))
-                        {
-                            args[i] = population;
-                            usedPopulation = true;
-                        }
-                        else if (!usedCaptive && parameterType.IsInstanceOfType(captive))
-                        {
-                            args[i] = captive;
-                            usedCaptive = true;
-                        }
-                        else if (!usedKind && parameterType.IsEnum)
-                        {
-                            try
-                            {
-                                args[i] = Enum.Parse(parameterType, "Equipment", ignoreCase: true);
-                                usedKind = true;
-                            }
-                            catch { compatible = false; break; }
-                        }
-                        else { compatible = false; break; }
-                    }
-
-                    if (!compatible || !usedPopulation || !usedCaptive || !usedKind) continue;
-                    try
-                    {
-                        method.Invoke(null, args);
-                        detail = $"{type.FullName}.{method.Name}";
-                        return true;
-                    }
-                    catch (Exception ex)
-                    {
-                        detail = $"{type.FullName}.{method.Name} threw {ex.GetBaseException().GetType().Name}: {ex.GetBaseException().Message}";
-                        return false;
-                    }
-                }
+                    if (m.Name != "Refresh") return false;
+                    var parameters = m.GetParameters();
+                    return parameters.Length == 3
+                        && parameters.Any(p => p.ParameterType == typeof(PopulationData))
+                        && parameters.Any(p => p.ParameterType.IsAssignableFrom(typeof(CharacterCold)))
+                        && parameters.Any(p => p.ParameterType.IsEnum);
+                });
+                if (method is not null) return method;
             }
         }
 
-        detail = "No compatible static CharacterRefresh.Refresh overload found in loaded Meitou assemblies.";
-        return false;
+        return null;
+    }
+
+    private static bool TryRefreshCharacterEquipment(PopulationData population, CharacterCold captive, out string detail)
+    {
+        var method = CharacterRefreshMethod.Value;
+        if (method is null)
+        {
+            detail = "No compatible static CharacterRefresh.Refresh overload found in loaded Meitou assemblies.";
+            return false;
+        }
+
+        var parameters = method.GetParameters();
+        var args = new object?[parameters.Length];
+        var usedPopulation = false;
+        var usedCaptive = false;
+        var usedKind = false;
+
+        for (var i = 0; i < parameters.Length; i++)
+        {
+            var parameterType = parameters[i].ParameterType;
+            if (!usedPopulation && parameterType.IsInstanceOfType(population))
+            {
+                args[i] = population;
+                usedPopulation = true;
+            }
+            else if (!usedCaptive && parameterType.IsInstanceOfType(captive))
+            {
+                args[i] = captive;
+                usedCaptive = true;
+            }
+            else if (!usedKind && parameterType.IsEnum)
+            {
+                try
+                {
+                    args[i] = Enum.Parse(parameterType, "Equipment", ignoreCase: true);
+                    usedKind = true;
+                }
+                catch (Exception ex)
+                {
+                    detail = $"Could not resolve Equipment refresh kind: {ex.GetBaseException().Message}";
+                    return false;
+                }
+            }
+            else
+            {
+                detail = $"Cached CharacterRefresh.Refresh overload has an unsupported parameter: {parameterType.FullName}.";
+                return false;
+            }
+        }
+
+        if (!usedPopulation || !usedCaptive || !usedKind)
+        {
+            detail = "Cached CharacterRefresh.Refresh overload no longer matches the expected parameters.";
+            return false;
+        }
+
+        try
+        {
+            method.Invoke(null, args);
+            detail = $"{method.DeclaringType?.FullName}.{method.Name}";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            detail = $"{method.DeclaringType?.FullName}.{method.Name} threw {ex.GetBaseException().GetType().Name}: {ex.GetBaseException().Message}";
+            return false;
+        }
     }
 
     private void RetryOrFinish(CaptureRequest request, string reason)
@@ -484,11 +500,10 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
         {
             var retry = request with { Attempts = request.Attempts + 1 };
             _pending.Add(retry);
-            _context.Log($"[CaptureDebug] {reason} Retrying ({retry.Attempts}/{maxRetries}).");
         }
         else
         {
-            _context.LogError($"[CaptureDebug] {reason} Giving up after {maxRetries} retries. No item was intentionally destroyed.");
+            _context.LogError($"[Capture] {reason} Giving up after {maxRetries} retries. No item was intentionally destroyed.");
         }
     }
 
@@ -521,17 +536,11 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
             if (HasTarget(actor, captiveId) || HasTarget(hot, captiveId))
             {
                 matches.Add(actorId);
-                _context.Log($"[CaptureDebug] Captor inferred from active capture action: actor={actorId}, captive={captiveId}, action={captureText}");
             }
         }
 
         if (matches.Count == 1)
             return matches[0];
-
-        if (matches.Count > 1)
-            _context.Log($"[CaptureDebug] Ambiguous captor inference for captive={captiveId}; matches={string.Join(",", matches)}. No destination selected.");
-        else
-            _context.Log($"[CaptureDebug] No active capture actor with a matching target was exposed for captive={captiveId}.");
 
         // CharacterId's default value can be a real character (for example 0.0).
         // Never use default as the "not found" sentinel.
@@ -543,11 +552,10 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
         const string message = "EQUIPMENT CONFISCATED!";
         if (TryPublishSpeechBubble(world, character, message))
         {
-            _context.Log($"[CaptureDebug] Overhead message displayed for character={character}: {message}");
             return;
         }
 
-        _context.LogError($"[CaptureDebug] Backpack was transferred, but Meitou's speech-bubble API could not be resolved for character={character}. Message not displayed.");
+        _context.LogError($"[Capture] Backpack was transferred, but Meitou's speech-bubble API could not be resolved for character={character}. Message not displayed.");
     }
 
     // Meitou exposes speech-bubble publishing in its simulation/client assemblies,
@@ -847,10 +855,9 @@ internal sealed class CaptureTransferSystem : ITickSystem, IHeldStateObserver
 
     private static bool IsConfiscatableInventoryItem(ItemInstance item)
     {
-        // Prisoner Shackles are part of the capture/restraint state and must
-        // remain on the captive. Every other item returned by Inventory.All()
-        // is eligible, including ordinary inventory contents and equipped gear.
-        return !string.Equals(item.Name, "Prisoner Shackles", StringComparison.OrdinalIgnoreCase);
+        // Meitou identifies shackles by their lock state, independently of the
+        // localized display name (including Hive prisoner shackles).
+        return !LockSystem.IsShackles(item);
     }
 
     private static bool IsLimbItem(ItemInstance item)
@@ -1053,6 +1060,9 @@ internal sealed class PostCaptureLootSystem : ITickSystem
     private const float SiteRadius = 1800f;
     private const float ThreatRadius = 2600f;
     private const int RetryTicks = 90;
+    private const int LootScanIntervalTicks = 15;
+    private static readonly Lazy<MethodInfo?> HostilityMethod = new(() =>
+        ResolveStaticMethod("SlaveShipping", "IsHostileTo", method => method.GetParameters().Length == 3));
 
     public PostCaptureLootSystem(ModContext context, PopulationData population)
     {
@@ -1076,6 +1086,8 @@ internal sealed class PostCaptureLootSystem : ITickSystem
     public void Think(World world, Partition partition)
     {
         _tick++;
+        if (_tick % LootScanIntervalTicks != 0)
+            return;
         LootSite[] sites;
         lock (SiteLock)
             sites = Sites.ToArray();
@@ -1088,6 +1100,8 @@ internal sealed class PostCaptureLootSystem : ITickSystem
         if (allGround is null)
             return;
 
+        // Index ground items once per scan. Each loot site then visits only nearby
+        // spatial cells instead of filtering the complete world item list.
         var items = new List<(int Id, Vector3 Position)>();
         foreach (var ground in allGround)
         {
@@ -1098,6 +1112,8 @@ internal sealed class PostCaptureLootSystem : ITickSystem
                 items.Add((itemId, p));
         }
 
+        var itemIndex = BuildSpatialIndex(items, item => item.Position, SiteRadius);
+        Dictionary<GridCell, List<SpatialEntry<(int Slot, CharacterCold Cold, Vector3 Position)>>>? characterIndex = null;
         var aliveSites = new List<LootSite>();
         foreach (var site in sites)
         {
@@ -1108,38 +1124,49 @@ internal sealed class PostCaptureLootSystem : ITickSystem
             if (captor is null)
                 continue;
 
-            var siteItems = items.Where(i => Vector3.DistanceSquared(i.Position, site.Position) <= SiteRadius * SiteRadius).ToArray();
-            if (siteItems.Length == 0)
+            var siteItems = FindSpatialCandidates(itemIndex, site.Position, SiteRadius, SiteRadius);
+            if (siteItems.Count == 0)
                 continue;
 
-            var nearby = new List<(int Slot, CharacterCold Cold, Vector3 Position)>();
-            for (var slot = 0; slot < world.Characters.HighWater; slot++)
+            // Build the living-character snapshot/index only once per Think pass,
+            // and only if at least one site has loot worth considering.
+            if (characterIndex is null)
             {
-                if (!world.Characters.Previous[slot].Alive) continue;
-                var cold = world.Characters.Cold(slot);
-                if (cold?.Inventory is null) continue;
-                var pos = world.Characters.Previous[slot].Position;
-                if (Vector3.DistanceSquared(pos, site.Position) > ThreatRadius * ThreatRadius) continue;
-                nearby.Add((slot, cold, pos));
+                var characters = new List<(int Slot, CharacterCold Cold, Vector3 Position)>();
+                for (var slot = 0; slot < world.Characters.HighWater; slot++)
+                {
+                    if (!world.Characters.Previous[slot].Alive) continue;
+                    var cold = world.Characters.Cold(slot);
+                    if (cold?.Inventory is null) continue;
+                    characters.Add((slot, cold, world.Characters.Previous[slot].Position));
+                }
+
+                characterIndex = BuildSpatialIndex(characters, character => character.Position, ThreatRadius);
             }
 
-            // Conservative threat gate: any non-allied faction in the area pauses
-            // looting. This avoids treating an unknown faction relationship as safe.
-            var hostileOrUnknownNearby = nearby.Any(n => !Equals(n.Cold.Faction, captor.Faction));
-            var groupBusy = nearby.Any(n => Equals(n.Cold.Faction, captor.Faction) && LooksCombatBusy(n.Cold));
-            if (hostileOrUnknownNearby || groupBusy)
+            var nearby = FindSpatialCandidates(characterIndex, site.Position, ThreatRadius, ThreatRadius);
+            // Only factions that Meitou currently considers hostile pause looting.
+            // Neutral and allied factions may be nearby without blocking the captor's group.
+            var hostileNearby = nearby.Any(n =>
+                !Equals(n.Value.Cold.Faction, captor.Faction) &&
+                IsCurrentlyHostile(n.Value.Cold.Faction, captor.Faction));
+            var groupBusy = nearby.Any(n =>
+                Equals(n.Value.Cold.Faction, captor.Faction) && LooksCombatBusy(n.Value.Cold));
+            if (hostileNearby || groupBusy)
             {
                 aliveSites.Add(site with { Age = site.Age + 1 });
                 continue;
             }
 
-            foreach (var npc in nearby.Where(n => Equals(n.Cold.Faction, captor.Faction)))
+            foreach (var candidate in nearby)
             {
-                if (LooksCombatBusy(npc.Cold))
+                var npc = candidate.Value;
+                if (!Equals(npc.Cold.Faction, captor.Faction) || LooksCombatBusy(npc.Cold))
                     continue;
 
-                foreach (var item in siteItems)
+                foreach (var itemEntry in siteItems)
                 {
+                    var item = itemEntry.Value;
                     var key = (world.Characters.IdOf(npc.Slot), item.Id);
                     if (_issued.TryGetValue(key, out var last) && _tick - last < RetryTicks)
                         continue;
@@ -1179,14 +1206,8 @@ internal sealed class PostCaptureLootSystem : ITickSystem
 
         try
         {
-            // Meitou 0.51 exposes this relation helper internally on SlaveShipping.
-            // It reads the active PopulationData faction relations rather than
-            // treating every different faction as an enemy.
-            var helperType = AppDomain.CurrentDomain.GetAssemblies()
-                .SelectMany(SafeTypes)
-                .FirstOrDefault(t => t.Name == "SlaveShipping");
-            var helper = helperType?.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
-                .FirstOrDefault(m => m.Name == "IsHostileTo" && m.GetParameters().Length == 3);
+            // Resolve Meitou's faction relation helper once; keep querying live relations for current diplomacy.
+            var helper = HostilityMethod.Value;
             if (helper is null)
                 return false;
 
@@ -1244,24 +1265,23 @@ internal sealed class PostCaptureLootSystem : ITickSystem
         return false;
     }
 
+    private static readonly Lazy<MethodInfo?> NativePickupMethod = new(() =>
+        ResolveStaticMethod("LootGoals", "StartPickUp", method =>
+        {
+            var p = method.GetParameters();
+            return p.Length == 4
+                && p[0].ParameterType == typeof(World)
+                && p[1].ParameterType == typeof(int)
+                && p[2].ParameterType == typeof(int)
+                && p[3].ParameterType == typeof(Vector3);
+        }));
+
     private static bool TryStartNativePickup(World world, int characterSlot, int groundItemId, Vector3 at)
     {
         try
         {
-            var type = AppDomain.CurrentDomain.GetAssemblies()
-                .SelectMany(SafeTypes)
-                .FirstOrDefault(t => t.Name == "LootGoals");
-            if (type is null) return false;
-
-            var method = type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
-                .FirstOrDefault(m => m.Name == "StartPickUp" && m.GetParameters().Length == 4);
+            var method = NativePickupMethod.Value;
             if (method is null) return false;
-
-            var p = method.GetParameters();
-            if (p[0].ParameterType != typeof(World) || p[1].ParameterType != typeof(int)
-                || p[2].ParameterType != typeof(int) || p[3].ParameterType != typeof(Vector3))
-                return false;
-
             var result = method.Invoke(null, new object[] { world, characterSlot, groundItemId, at });
             return result is bool accepted && accepted;
         }
@@ -1271,11 +1291,76 @@ internal sealed class PostCaptureLootSystem : ITickSystem
         }
     }
 
-    private static IEnumerable<Type> SafeTypes(Assembly assembly)
+    private static MethodInfo? ResolveStaticMethod(string typeName, string methodName, Func<MethodInfo, bool> signature)
     {
-        try { return assembly.GetTypes(); }
-        catch (ReflectionTypeLoadException ex) { return ex.Types.Where(t => t is not null).Cast<Type>(); }
-        catch { return Array.Empty<Type>(); }
+        const BindingFlags flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+        {
+            Type[] types;
+            try { types = assembly.GetTypes(); }
+            catch (ReflectionTypeLoadException ex) { types = ex.Types.Where(t => t is not null).Cast<Type>().ToArray(); }
+            catch { continue; }
+
+            var type = types.FirstOrDefault(t => t.Name == typeName);
+            var method = type?.GetMethods(flags).FirstOrDefault(m => m.Name == methodName && signature(m));
+            if (method is not null) return method;
+        }
+
+        return null;
+    }
+
+    private readonly record struct GridCell(int X, int Y, int Z);
+    private readonly record struct SpatialEntry<T>(int Order, T Value, Vector3 Position);
+
+    private static GridCell ToGridCell(Vector3 position, float cellSize) => new(
+        (int)MathF.Floor(position.X / cellSize),
+        (int)MathF.Floor(position.Y / cellSize),
+        (int)MathF.Floor(position.Z / cellSize));
+
+    private static Dictionary<GridCell, List<SpatialEntry<T>>> BuildSpatialIndex<T>(
+        IReadOnlyList<T> values,
+        Func<T, Vector3> getPosition,
+        float cellSize)
+    {
+        var index = new Dictionary<GridCell, List<SpatialEntry<T>>>();
+        for (var i = 0; i < values.Count; i++)
+        {
+            var value = values[i];
+            var position = getPosition(value);
+            var cell = ToGridCell(position, cellSize);
+            if (!index.TryGetValue(cell, out var bucket))
+            {
+                bucket = new List<SpatialEntry<T>>();
+                index.Add(cell, bucket);
+            }
+            bucket.Add(new SpatialEntry<T>(i, value, position));
+        }
+        return index;
+    }
+
+    private static List<SpatialEntry<T>> FindSpatialCandidates<T>(
+        Dictionary<GridCell, List<SpatialEntry<T>>> index,
+        Vector3 center,
+        float cellSize,
+        float radius)
+    {
+        var centerCell = ToGridCell(center, cellSize);
+        var candidates = new List<SpatialEntry<T>>();
+        for (var x = -1; x <= 1; x++)
+        for (var y = -1; y <= 1; y++)
+        for (var z = -1; z <= 1; z++)
+        {
+            var cell = new GridCell(centerCell.X + x, centerCell.Y + y, centerCell.Z + z);
+            if (index.TryGetValue(cell, out var bucket))
+                candidates.AddRange(bucket);
+        }
+
+        // Preserve the original world enumeration / character-slot order. That
+        // keeps NPC target selection deterministic relative to the previous code.
+        candidates.Sort((a, b) => a.Order.CompareTo(b.Order));
+        var radiusSquared = radius * radius;
+        candidates.RemoveAll(candidate => Vector3.DistanceSquared(candidate.Position, center) > radiusSquared);
+        return candidates;
     }
 
     private static object? ReadMember(object? instance, string name)
