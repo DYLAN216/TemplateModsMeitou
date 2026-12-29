@@ -1,0 +1,60 @@
+[
+  {
+    "version": "0.2.0",
+    "lines": [
+      "Add post-arrest guard deposits: guards move weapons stripped from a prisoner into nearby usable storage, never into cages.",
+      "Preserve prisoner ownership tags so deposited items remain eligible for the existing bail and sentence-completion restoration rules.",
+      "Keep confiscated items with the guard and retry when no suitable storage is available; recover pending deposits after save/load.",
+      "Reduce prisoner restoration container scans from every simulation tick to a 30-tick recovery interval while retaining event-driven processing.",
+      "Reduce slave-state polling to every 10 ticks and opportunistic NPC looting scans to every 15 ticks.",
+      "Retain periodic retries and durable-tag recovery for save/load safety."
+    ]
+  },
+  {
+    "version": "0.1.5",
+    "lines": [
+      "After a guard cages a prisoner, move only items marked as stolen from that prisoner into nearby usable storage.",
+      "Tag natively stripped weapons with the prisoner's durable restoration id so bail and sentence completion can return them.",
+      "Keep items with the guard and retry when no suitable nearby storage is available."
+    ]
+  },
+  {
+    "version": "0.1.4",
+    "lines": [
+      "Reduce restoration container scans to event-driven processing plus a 30-tick recovery interval.",
+      "Reduce slave-state polling to every 10 ticks and opportunistic looting scans to every 15 ticks.",
+      "Retain periodic retries and durable-tag recovery for save/load safety."
+    ]
+  },
+  {
+    "version": "0.1.3",
+    "lines": [
+      "Restore previously confiscated belongings after a prisoner escapes, is recaptured, and serves the new sentence.",
+      "Keep escaped items stored and ineligible for restoration only until a subsequent recapture."
+    ]
+  },
+  {
+    "version": "0.1.2",
+    "lines": [
+      "Identify prisoner shackles through Meitou's lock-state API instead of localized item names.",
+      "Remove repetitive capture polling and informational debug logs while preserving actionable error diagnostics.",
+      "Keep the workshop package limited to the mod assembly, manifest, and required data file.",
+      "Restore confiscated belongings immediately after paying bail, without requiring the prison sentence to have elapsed."
+    ]
+  },
+  {
+    "version": "0.1.1",
+    "lines": [
+      "Prevent confiscated prison items from being restored after a self-escape from a prison cage.",
+      "Persist the forfeiture state on each confiscated item so sentence expiry and save/load do not re-enable restoration."
+    ]
+  },
+  {
+    "version": "0.1.0",
+    "lines": [
+      "Initial native implementation for routing backpacks after capture.",
+      "Add Meitou held-state observer detection and defer inventory changes to the serial Inputs phase.",
+      "Set the minimum supported Meitou version to 0.43.0."
+    ]
+  }
+]

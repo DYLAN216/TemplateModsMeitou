@@ -1,14 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- The mod's tests: synthetic worlds only, no game install needed. -->
-
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
-    <!-- The What's new window's shared tests (GutenStructure docs/whats-new.md). -->
-    <MeitouWhatsNewTests>true</MeitouWhatsNewTests>
-    <RootNamespace>ExampleMod.Tests</RootNamespace>
+    <RootNamespace>BeterImprisoned.Tests</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>
@@ -19,11 +15,12 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <None Include="../BeterImprisoned/meitou.json" Link="meitou.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="$(MeitouEngineDir)src/Meitou.Game/Meitou.Game.csproj" />
-    <ProjectReference Include="../ExampleMod/ExampleMod.csproj" />
+    <ProjectReference Include="../BeterImprisoned/BeterImprisoned.csproj" />
   </ItemGroup>
 
 </Project>
