@@ -71,3 +71,46 @@ The current nearest-container choice inside the cage's building is still a heuri
 - Supported Meitou versions start at v0.43.0 (`gameVersion: >=0.43.0`). The compatibility floor check must validate the oldest released version admitted by that range; versions before v0.43.0 are intentionally out of scope.
 - Build and RefCheck must pass before the new DLL is treated as installable.
 - In-game verification remains required for capture variants, destination selection, voluntary cage entry, release, escape, recapture and full destinations.
+
+
+## Prison escape and restoration
+
+- The Meitou engine `HeldCause.GotOut` means a character left an unlocked cage by itself; when the cage belongs to another faction, this is the prison-escape path.
+- `HeldCause.Released` and `HeldCause.Bailed` remain legitimate release causes and are not treated as forfeiture.
+- `PrisonerRestorationSystem.HeldStateChanged` is read-only: it queues the escaping `CharacterId`. The serial `Inputs` phase resolves its existing `LastingId` and changes each matching confiscated `ItemInstance` tag from the bare owner hex value to `escaped:<owner-hex>`.
+- The escaped marker is stored on the item, not in transient system memory. Restoration ignores it, including after the sentence/bounty later expires or the system is recreated after save/load.
+- The implementation currently marks items found in loaded fixture containers, which is the same source inventory set scanned by the existing restoration system. In-game tests must verify the escape event and persistence behavior on the target Meitou build.
+
+
+## Review follow-up: shackles, logging and package contents
+
+- Prisoner shackles are identified with Meitou's public `LockSystem.IsShackles(ItemInstance)` helper. The engine implementation checks the item's lock state, so the result does not depend on translated display text and also covers the alternate Hive shackle record.
+- Removed the periodic `Player poll` heartbeat and informational `CaptureDebug` messages from capture observation and processing. Error-level diagnostics remain, with a stable `[Capture]` prefix.
+- Both beta and release package workflows remove all top-level publish outputs except `BeterImprisoned.dll`, optional `BeterImprisoned.pdb`, `BeterImprisoned.mod`, and `meitou.json`. The reusable release packer can additionally copy mod-owned `items/` and imported model assets, but this repository contains neither directory. The approximately 100 MB of runtime dependencies is therefore not included in the generated mod ZIP; the game supplies its own assemblies.
+- The full-container restoration scan is intentionally unchanged in this patch; performance optimization is deferred to a separate task as requested.
+
+
+## Bail restoration correction
+
+- Paying bail is a valid restoration path even though the sentence has not been served. The previous implementation logged `HeldCause.Bailed` but then incorrectly required `FixtureRegistry.SentenceServed`, leaving confiscated items in containers.
+- Bail eligibility is now queued from both the held-state callback and the cleared-crime event (deduplicated by character identity), then persisted on each confiscated item with a `bailed:<owner-hex>` tag during serial `Inputs`.
+- The restoration scan recognizes that durable marker and bypasses only the sentence-served predicate for bailed characters. Escaped markers remain excluded. Partially restored items retain their bail marker for retry after save/load or when inventory space becomes available.
+- CI and an in-game bail/save-load test are required before treating the correction as verified.
+
+
+## Recapture restoration correction
+
+- A transition from any non-imprisoned held state into `HeldState.Imprisoned` is recorded by `PrisonerRestorationSystem` as a recapture signal. The observer remains read-only; it queues the character identity for the serial `Inputs` phase.
+- During `Inputs`, the system resolves the character's `LastingId` and changes only that owner's stored item tags from `escaped:<owner-hex>` back to the ordinary `<owner-hex>` marker.
+- This does not immediately return items. The normal restoration gate still requires the character to be out of prison and `FixtureRegistry.SentenceServed` to confirm completion of the new sentence. Bail restoration remains an independent valid path.
+- If the character escapes again, the next `GotOut` transition marks the currently stored owner-tagged items as escaped again. Items remain durable in containers throughout the cycle.
+- Required in-game regression: capture and confiscate; escape; verify no return; get recaptured with an empty inventory; serve the new sentence; verify the original stored items return. Also recheck bail, ordinary sentence completion, and save/load while escaped and after recapture.
+
+
+## Performance pass: bounded polling intervals
+
+- Prison restoration no longer traverses every fixture and container on every simulation tick. Observer events for escape, recapture, and bail still trigger an immediate scan in the serial Inputs phase; otherwise the durable-tag recovery and inventory-space retry scan runs every 30 Inputs ticks.
+- Slave-state detection still polls all live character slots, but does so every 10 SlowWorld ticks instead of every tick. The state transition is persistent and is detected on the next poll; prison capture remains event-driven through IHeldStateObserver.
+- Opportunistic post-capture looting now scans ground items, nearby characters, and threat conditions every 15 Think ticks rather than every tick. Native pickup task execution remains owned by Meitou.
+- These are bounded polling reductions, not a full event-driven rewrite. They intentionally retain periodic recovery for save/load safety and delayed inventory retries. Validate capture-to-confiscation latency, recapture restoration, bail restoration, slave detection, and NPC looting in-game.
+- The 0.1.3 install artifact was 53,738 bytes compressed (109,730 bytes uncompressed across DLL, PDB, .mod, and manifest). It contains no bundled Meitou runtime dependencies. The PDB is optional debugging metadata and is retained; removing it would save little and reduce diagnostics. The large engine/runtime dependency set is already excluded by the package allowlist, so there is no meaningful dependency-weight reduction left to make without sacrificing useful symbols or functionality.

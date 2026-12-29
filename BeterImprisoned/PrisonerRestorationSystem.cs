@@ -20,6 +20,13 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
     private readonly ModContext _context;
     private readonly PopulationData _population;
     private readonly string _modId;
+    private readonly HashSet<CharacterId> _pendingPrisonEscapes = [];
+    private readonly HashSet<CharacterId> _pendingPrisonRecaptures = [];
+    private readonly HashSet<CharacterId> _pendingBailRestorations = [];
+    private const int RestorationScanIntervalTicks = 30;
+    private int _ticksSinceRestorationScan;
+    private const string EscapedTagPrefix = "escaped:";
+    private const string BailedTagPrefix = "bailed:";
 
     public PrisonerRestorationSystem(ModContext context, PopulationData population)
     {
@@ -30,10 +37,39 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
 
     public void HeldStateChanged(World world, in HeldStateChange change)
     {
+        // A new transition into imprisonment reactivates confiscated items from
+        // earlier escapes. Queue the identity here and rewrite durable item tags
+        // later in the serial Inputs phase.
+        if (change.After == HeldState.Imprisoned && change.Before != HeldState.Imprisoned)
+        {
+            _pendingPrisonRecaptures.Add(change.Character);
+            _context.Log($"[Restoration] Prison recapture detected for {change.Character}; previously escaped items are eligible after the new sentence.");
+            return;
+        }
+
         if (change.Before != HeldState.Imprisoned || change.After != HeldState.None)
             return;
 
-        if (change.Cause is not (HeldCause.Released or HeldCause.Bailed))
+        // GotOut is Meitou's explicit self-escape cause. Queue only the character
+        // identity here; persistent item tags are changed later in the serial Inputs phase.
+        if (change.Cause == HeldCause.GotOut)
+        {
+            _pendingPrisonEscapes.Add(change.Character);
+            _context.Log($"[Restoration] Prison escape detected for {change.Character}; confiscated items will remain forfeited.");
+            return;
+        }
+
+        if (change.Cause == HeldCause.Bailed)
+        {
+            // Bail is a legitimate restoration path even though the sentence
+            // has not elapsed. Persist that eligibility on the confiscated items
+            // during the next serial Inputs phase.
+            _pendingBailRestorations.Add(change.Character);
+            _context.Log($"[Restoration] Bail detected for {change.Character}; confiscated items will be returned.");
+            return;
+        }
+
+        if (change.Cause != HeldCause.Released)
             return;
 
         if (!world.Characters.IsAlive(change.Character))
@@ -60,7 +96,10 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
         }
         else if (crime.EndReason == CrimeEndReason.Bailed)
         {
-            _context.Log($"[Restoration] Meitou confirmed bail for {crime.Culprit}.");
+            // The crime event is a second signal for bail. HashSet deduplicates
+            // it with HeldCause.Bailed if both observer callbacks are delivered.
+            _pendingBailRestorations.Add(crime.Culprit);
+            _context.Log($"[Restoration] Meitou confirmed bail for {crime.Culprit}; restoration queued.");
         }
     }
 
@@ -70,6 +109,51 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
     /// </summary>
     public void Inputs(World world, IReadOnlyList<SimCommand> commands)
     {
+        // Durable item tags recover after save/load, but a full fixture/container
+        // walk every simulation tick is unnecessary. Process observer signals
+        // immediately; otherwise run a periodic recovery and retry scan.
+        var hasPendingEvents = _pendingPrisonEscapes.Count > 0
+            || _pendingPrisonRecaptures.Count > 0
+            || _pendingBailRestorations.Count > 0;
+        if (!hasPendingEvents && ++_ticksSinceRestorationScan < RestorationScanIntervalTicks)
+            return;
+
+        _ticksSinceRestorationScan = 0;
+        // Convert the ordinary owner tag into a durable forfeiture marker before
+        // evaluating sentence completion. ItemInstance tags survive save/load.
+        var escapedOwnerTags = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var escapedCharacter in _pendingPrisonEscapes)
+        {
+            if (!world.Characters.IsAlive(escapedCharacter))
+                continue;
+
+            escapedOwnerTags.Add(world.LastingIds.GetOrGive(escapedCharacter).ToString());
+        }
+        _pendingPrisonEscapes.Clear();
+
+        // A recapture reverses the forfeiture state for that character's stored
+        // items. The ordinary owner tag is restored, but the sentence predicate
+        // below still prevents delivery until the new sentence is served.
+        var recapturedOwnerTags = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var recapturedCharacter in _pendingPrisonRecaptures)
+        {
+            if (!world.Characters.IsAlive(recapturedCharacter))
+                continue;
+
+            recapturedOwnerTags.Add(world.LastingIds.GetOrGive(recapturedCharacter).ToString());
+        }
+        _pendingPrisonRecaptures.Clear();
+
+        var bailedOwnerTags = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var bailedCharacter in _pendingBailRestorations)
+        {
+            if (!world.Characters.IsAlive(bailedCharacter))
+                continue;
+
+            bailedOwnerTags.Add(world.LastingIds.GetOrGive(bailedCharacter).ToString());
+        }
+        _pendingBailRestorations.Clear();
+
         var taggedByOwner = new Dictionary<string, List<(Inventory Source, ItemInstance Item)>>();
 
         foreach (var fixture in world.Fixtures.All)
@@ -82,6 +166,36 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
                 var ownerTag = item.TagOf(_modId);
                 if (string.IsNullOrWhiteSpace(ownerTag))
                     continue;
+
+                // Escaped items stay excluded until the same character is
+                // captured again. Recapture removes only the escape prefix;
+                // restoration still waits for the new sentence to be served.
+                if (ownerTag.StartsWith(EscapedTagPrefix, StringComparison.Ordinal))
+                {
+                    var escapedOwnerTag = ownerTag[EscapedTagPrefix.Length..];
+                    if (!recapturedOwnerTags.Contains(escapedOwnerTag))
+                        continue;
+
+                    ownerTag = escapedOwnerTag;
+                    item.SetTag(_modId, ownerTag);
+                }
+
+                if (ownerTag.StartsWith(BailedTagPrefix, StringComparison.Ordinal))
+                {
+                    ownerTag = ownerTag[BailedTagPrefix.Length..];
+                    bailedOwnerTags.Add(ownerTag);
+                }
+                else if (escapedOwnerTags.Contains(ownerTag))
+                {
+                    item.SetTag(_modId, EscapedTagPrefix + ownerTag);
+                    continue;
+                }
+                else if (bailedOwnerTags.Contains(ownerTag))
+                {
+                    // Persist bail eligibility on the item so it survives a
+                    // save/load before the character's inventory has room.
+                    item.SetTag(_modId, BailedTagPrefix + ownerTag);
+                }
 
                 if (!taggedByOwner.TryGetValue(ownerTag, out var items))
                     taggedByOwner.Add(ownerTag, items = []);
@@ -111,7 +225,8 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
             // This is Meitou's own sentence predicate. It excludes kidnapped
             // characters and slaves and uses SentenceStart + SentenceLength
             // against the world's game-hour clock.
-            if (!FixtureRegistry.SentenceServed(captive, world.GameHours))
+            if (!bailedOwnerTags.Contains(ownerTag)
+                && !FixtureRegistry.SentenceServed(captive, world.GameHours))
                 continue;
 
             var restored = 0;
@@ -137,7 +252,8 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
                     }
 
                     // If it cannot be fitted, keep it as a normal inventory item.
-                    item.SetTag(_modId, ownerTag);
+                    // The item is already untagged. Keep it that way while adding it so
+                    // Inventory.Add can merge it with ordinary stacks without a destination scan.
                     bool limbStored = false;
                     try
                     {
@@ -151,7 +267,6 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
 
                     if (limbStored)
                     {
-                        ClearOwnerTag(destination, ownerTag);
                         restored++;
                     }
                     else
@@ -160,6 +275,7 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
                         // so the next pass can retry without losing the item.
                         try
                         {
+                            item.SetTag(_modId, ownerTag);
                             if (!source.Add(item, false))
                                 _context.LogError($"[Restoration] Could not roll back prosthetic '{item.Name}' to its source container.");
                         }
@@ -178,8 +294,15 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
                 // armour/clothing: their matching slot), then the main grid.
                 // Crucially, the item must still belong to 'source' when called.
                 var quantityBefore = item.Quantity;
+                var originalOwnerTag = item.TagOf(_modId);
                 int moved;
                 bool equipped = false;
+
+                // MoveInto splits stacks with ItemInstance.WithQuantity(), which copies
+                // Tags. Remove only this mod's tag before the transfer: moved units then
+                // arrive untagged and can merge with ordinary destination stacks.
+                // If any units remain in the source inventory, restore their durable tag.
+                item.SetTag(_modId, string.Empty);
                 try
                 {
                     moved = InventoryCommands.MoveInto(
@@ -192,12 +315,14 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
                         $"[Restoration] Transfer threw for '{item.Name}' -> {captive.Name}: {ex.GetBaseException().Message}");
                     moved = 0;
                 }
+                finally
+                {
+                    if (source.Items.Contains(item))
+                        item.SetTag(_modId, originalOwnerTag);
+                }
 
                 if (moved > 0)
                 {
-                    // MoveInto may split stacks. Clear this mod's mark from
-                    // transferred units only; any remainder stays tagged in chest.
-                    ClearOwnerTag(destination, ownerTag);
                     restored++;
                     equipmentChanged |= equipped;
                 }
@@ -242,15 +367,6 @@ internal sealed class PrisonerRestorationSystem : ITickSystem, IHeldStateObserve
         {
             _context.LogError($"[Restoration] Could not refit prosthetic '{item.Name}': {ex.GetBaseException().Message}");
             return false;
-        }
-    }
-
-    private void ClearOwnerTag(Inventory inventory, string ownerTag)
-    {
-        foreach (var item in inventory.All().ToArray())
-        {
-            if (string.Equals(item.TagOf(_modId), ownerTag, StringComparison.Ordinal))
-                item.SetTag(_modId, string.Empty);
         }
     }
 
